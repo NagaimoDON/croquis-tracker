@@ -274,9 +274,8 @@ async function load() {
     state = { today: data.today, days: buildDays(data.posts) };
 
     if (firstLoad) {
-      // 初期表示は今日。今日の画像がなければ直近の記録日
-      const doneDays = [...state.days.entries()].filter(([, e]) => e.images.length).map(([d]) => d).sort();
-      selected = state.days.get(state.today)?.images.length ? state.today : doneDays.at(-1) || state.today;
+      // 初期表示: 今日の画像があれば今日、なければ（記録の有無にかかわらず）昨日
+      selected = state.days.get(state.today)?.images.length ? state.today : addDays(state.today, -1);
     }
     render();
     if (firstLoad) $("heatScroll").scrollLeft = $("heatScroll").scrollWidth;
