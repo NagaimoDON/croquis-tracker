@@ -10,7 +10,7 @@ crons = ["* * * * *"]
 # クロッキーを投稿するチャンネルのID（Discordの開発者モードで右クリック→IDをコピー）
 CHANNEL_ID = "1548342236750549033"
 # サイトのオリジン。公開後は "https://<ユーザー名>.github.io" にする
-ALLOWED_ORIGIN = "*"
+ALLOWED_ORIGIN = "https://nagaimodon.github.io"
 # 誤爆とみなす猶予（分）
 GRACE_MINUTES = "5"
 # 日付が切り替わる時刻（JST）

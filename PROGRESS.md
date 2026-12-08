@@ -4,7 +4,7 @@
 
 ## 現在の状態
 
-フェーズ A〜C は完了し、E（デプロイ）も済んだ。**Bot のトークンの登録（依頼1）と、リポジトリの公開設定の回答（要相談1）を待っている**。
+フェーズ A〜F は完了（Bot のトークン登録だけ残り）。**サイトは公開済み：<https://nagaimodon.github.io/croquis-tracker/>**。Bot のトークンの登録（依頼1）と、実機での確認（依頼2）を待っている。
 
 | フェーズ | 状態 | メモ |
 |---|---|---|
@@ -12,9 +12,9 @@
 | B README | ✅ 完了 | |
 | C Cloudflare の準備 | ✅ 完了 | ログインは 0.5章のアカウントと一致。作成済みの D1・KV の ID を toml に反映し、テーブルがあることを確認した（データは0件） |
 | D Discord の情報 | ⏸ 一部待ち | `CHANNEL_ID` は反映済み。トークンの登録と `connect-once.mjs` の実行を依頼中（依頼1） |
-| E デプロイ | ✅ デプロイ済み | `https://croquis-tracker.croquis-tracker-worker.workers.dev`。`docs/index.html` の API も書き換えた。サブドメインについては要相談2 |
-| F GitHub | ⏸ 待ち | `gh` はログイン済み（`NagaimoDON`）。公開設定は要相談1 |
-| G 実機での確認 | 未着手 | 依頼1 のあと |
+| E デプロイ | ✅ 完了 | `https://croquis-tracker.croquis-tracker-worker.workers.dev`。`/api/data` が JSON を返すことを確認 |
+| F GitHub | ✅ 完了 | <https://github.com/NagaimoDON/croquis-tracker>（public）。Pages を `main` の `/docs` で公開。`ALLOWED_ORIGIN` を `https://nagaimodon.github.io` にして再デプロイ。公開サイトが本番 API を読めること、エラーがないことを確認 |
+| G 実機での確認 | ⏸ 待ち | 依頼1・依頼2 |
 
 ---
 
@@ -47,32 +47,27 @@
 
 登録すると、1分以内に Worker が動き始める。最初の1回はチャンネルの現在位置を記録するだけなので、**登録から1〜2分たってから**画像を投稿してほしい（それより前の投稿は取り込まれない）。
 
+### 依頼2：実機での確認（フェーズ G）
+
+依頼1 から1〜2分たってから行う。
+
+1. クロッキー用チャンネルに画像を1枚貼る（12/4 の絵でもよい。記録は投稿した日＝12/8 になる）
+   - 1分以内に Bot が「🟡 受け付けました」と削除キーを返信し、サイトの今日のマスが黄色になる
+   - 約5〜6分後に返信が「🟢 公開しました」に変わり、マスが緑になって画像が出る
+2. 誤爆テスト（戻ってから）：画像をもう1枚貼り、Bot の返信が来たら5分以内に元の投稿を消す → 数分後に Bot の返信も消え、記録されない
+3. 削除テスト（戻ってから）：テスト用の投稿の削除キーを、サイト下部の「投稿を削除する」に入れて削除する → 記録と画像が消える
+
+結果は Claude が `wrangler tail` と D1 のクエリで確認する。
+
 ---
 
 ## 要相談
 
-### 要相談1：リポジトリの名前と公開設定（フェーズ F の前に決めたい）
+現在なし。解決済みのもの：
 
-2つの指示が食い違っている。
-
-- このプロジェクトの `CLAUDE.md`（8章）：リポジトリ名は `croquis-tracker`、GitHub Pages のため **public** で作る
-- 上位フォルダの `CLAUDE.md`：新規リポジトリ名は `claude-` で始め、**必ず private**。公開設定の変更とサイトの公開は事前確認が必要
-
-無料プランの GitHub Pages は public リポジトリでしか使えない。どちらにするか決めてほしい。
-
-- 案A（推奨）：プロジェクトの指示どおり `croquis-tracker` を **public** で作り、Pages を有効にする
-- 案B：`claude-croquis-tracker` を public で作る（命名だけ上位の規則に合わせる）。サイトの URL は `…github.io/claude-croquis-tracker/` になる
-- 案C：GitHub が有料プランなら private のまま Pages を使う（`gh` ログイン後に確認できる）
-
-公開してよいことが確認できるまで、リポジトリは作らない。
-
-### 要相談2：workers.dev のサブドメインが自動で決まった
-
-初回の `wrangler deploy` は、名前を聞かずにサブドメインを `croquis-tracker-worker` で登録した（対話できない状態で実行したため、wrangler が自動で決めた）。指示書では、聞かれたらオーナーに決めてもらう予定だった。
-
-- API の URL は `https://croquis-tracker.croquis-tracker-worker.workers.dev`
-- このままでよければ何もしなくてよい
-- 変えたい場合は、Cloudflare のダッシュボード（Workers & Pages → 右側の「Subdomain」→ Change）で変更できる。変更したら Claude に伝えれば、`docs/index.html` の URL を直す
+- リポジトリ名と公開設定 → オーナーの回答により `croquis-tracker` を public で作成（2026-12-08）
+- workers.dev のサブドメインが `croquis-tracker-worker` に自動で決まった件 → オーナーの回答により、このまま使う
+- `croquis-tracker.zip` → 残しておく
 
 ---
 
@@ -120,7 +115,7 @@
 - [x] `npm test` がすべて通る
 - [x] Playwright で撮ったスクリーンショット（デスクトップとスマホ）に崩れがない
 - [x] Worker がデプロイされ、`/api/data` が JSON を返す（2026-12-08 確認。本番 API につないだサイトもエラーなし）
-- [ ] GitHub Pages が公開され、サイトにエラーが表示されない
+- [x] GitHub Pages が公開され、サイトにエラーが表示されない（2026-12-08 確認）
 - [ ] 実機での確認
   - [ ] 画像を投稿すると、1分以内に Bot が削除キーを返信し、サイトの今日のマスが黄色になる
   - [ ] 約5〜6分後に返信が「公開しました」に変わり、マスが緑になって画像が表示される
