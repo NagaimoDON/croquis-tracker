@@ -12,6 +12,34 @@ Discord の専用チャンネルに画像を貼るだけで、「その日にク
 
 ---
 
+## 0.5 作成済みのリソース（2026-12-08 時点）
+
+Cloudflare 側は以下をダッシュボードで作成済み。**新しく作り直さず、これを使う。**
+
+| 項目 | 値 |
+|---|---|
+| アカウント ID | `175361d540a4c36c7edc4df6d39e6a42` |
+| D1 データベース名 | `croquis` |
+| D1 database_id | `20972485-11eb-4862-a210-f332422b9eb8` |
+| KV namespace 名 | `croquis-images`（バインディング名は `IMAGES`） |
+| KV id | `8e4b32e7469e4a7f96c96caf3f4463c8` |
+
+Discord 側は以下を作成済み。
+
+| 項目 | 値 |
+|---|---|
+| アプリ名 | `Croquis Log` |
+| Application ID | `1579795519881084950` |
+| Message Content Intent | 有効化済み |
+| クロッキー用チャンネル ID（`CHANNEL_ID`） | `1548342236750549033` |
+| 招待 URL | `https://discord.com/oauth2/authorize?client_id=1579795519881084950&scope=bot&permissions=68608`（View Channels / Send Messages / Read Message History） |
+
+- Bot トークンはオーナーが用意する。トークンはオーナーが自分で `wrangler secret put` する（7章を参照）
+- D1 には 4章の schema（posts / images / meta とインデックス）を適用済み。`schema.sql` は `IF NOT EXISTS` で書き、再適用しても壊れないようにしておく
+- workers.dev のサブドメインはまだ登録していない。初回の `wrangler deploy` で聞かれたら、`PROGRESS.md` でオーナーに名前を決めてもらう
+
+---
+
 ## 1. 仕様（変更禁止）
 
 以下はオーナーが決めた仕様である。実装の都合で変えたくなったら、変えずに `PROGRESS.md` の「要相談」に書いて止まる。
@@ -185,8 +213,8 @@ croquis-tracker/
 |---|---|---|
 | A | 実装とテスト（4〜6章）。`npm test` がすべて通るまで | 不要 |
 | B | README.md を作成（オーナー向けの手順） | 不要 |
-| C | Cloudflare の準備：`npx wrangler whoami` でログインを確認 → D1・KV を作成 → ID を toml に反映 → `schema.sql` を `--remote` で適用 | ログインしていなければ依頼 |
-| D | Discord の情報を受け取る：`CHANNEL_ID` を toml に反映 | Bot の作成・トークンの登録を依頼 |
+| C | Cloudflare の準備：`npx wrangler whoami` でログインを確認し、0.5章のアカウントと一致するか確かめる → 0.5章の D1・KV の ID を toml に反映 → `npx wrangler d1 execute croquis --remote --command "SELECT name FROM sqlite_master"` でテーブルがあるか確認する | ログインしていなければ依頼 |
+| D | 0.5章の `CHANNEL_ID` を toml に反映（Bot 作成・Intent 設定は済み） | トークンの登録（`wrangler secret put`）と `connect-once.mjs` の実行を依頼 |
 | E | `npx wrangler deploy` → `/api/data` が JSON を返すか確認 → `docs/index.html` の API を書き換える | 不要 |
 | F | GitHub：リポジトリを作って push → Pages を `main` ブランチの `/docs` で有効化（`gh api` で設定）→ `ALLOWED_ORIGIN` を Pages のオリジンに変えて再デプロイ | gh にログインしていなければ依頼 |
 | G | 実機での確認（11章） | 画像の投稿を依頼 |

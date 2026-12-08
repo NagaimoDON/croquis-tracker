@@ -8,7 +8,7 @@ crons = ["* * * * *"]
 
 [vars]
 # クロッキーを投稿するチャンネルのID（Discordの開発者モードで右クリック→IDをコピー）
-CHANNEL_ID = "REPLACE_WITH_CHANNEL_ID"
+CHANNEL_ID = "1548342236750549033"
 # サイトのオリジン。公開後は "https://<ユーザー名>.github.io" にする
 ALLOWED_ORIGIN = "*"
 # 誤爆とみなす猶予（分）
@@ -19,10 +19,10 @@ DAY_START_HOUR = "4"
 [[d1_databases]]
 binding = "DB"
 database_name = "croquis"
-database_id = "REPLACE_WITH_D1_ID"
+database_id = "20972485-11eb-4862-a210-f332422b9eb8"
 
 [[kv_namespaces]]
 binding = "IMAGES"
-id = "REPLACE_WITH_KV_ID"
+id = "8e4b32e7469e4a7f96c96caf3f4463c8"
 
 # DISCORD_TOKEN は secret で設定する: npx wrangler secret put DISCORD_TOKEN
