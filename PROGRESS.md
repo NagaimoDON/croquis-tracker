@@ -1,63 +1,26 @@
 # PROGRESS
 
-最終更新: 2026-12-08
+最終更新: 2026-12-09
 
 ## 現在の状態
 
-フェーズ A〜F は完了（Bot のトークン登録だけ残り）。**サイトは公開済み：<https://nagaimodon.github.io/croquis-tracker/>**。Bot のトークンの登録（依頼1）と、実機での確認（依頼2）を待っている。
+**すべてのフェーズが完了。** サイト：<https://nagaimodon.github.io/croquis-tracker/>（削除ページ：<https://nagaimodon.github.io/croquis-tracker/delete/>）
 
 | フェーズ | 状態 | メモ |
 |---|---|---|
 | A 実装とテスト | ✅ 完了 | `npm test` 34件すべて成功。スクリーンショット確認済み |
 | B README | ✅ 完了 | |
 | C Cloudflare の準備 | ✅ 完了 | ログインは 0.5章のアカウントと一致。作成済みの D1・KV の ID を toml に反映し、テーブルがあることを確認した（データは0件） |
-| D Discord の情報 | ⏸ 一部待ち | `CHANNEL_ID` は反映済み。トークンの登録と `connect-once.mjs` の実行を依頼中（依頼1） |
+| D Discord の情報 | ✅ 完了 | `CHANNEL_ID` を反映。トークンはオーナーが登録 |
 | E デプロイ | ✅ 完了 | `https://croquis-tracker.croquis-tracker-worker.workers.dev`。`/api/data` が JSON を返すことを確認 |
 | F GitHub | ✅ 完了 | <https://github.com/NagaimoDON/croquis-tracker>（public）。Pages を `main` の `/docs` で公開。`ALLOWED_ORIGIN` を `https://nagaimodon.github.io` にして再デプロイ。公開サイトが本番 API を読めること、エラーがないことを確認 |
-| G 実機での確認 | ⏸ 待ち | 依頼1・依頼2 |
+| G 実機での確認 | ✅ 完了 | 2026-12-08 にオーナーが確認（下の「最終結果」） |
 
 ---
 
 ## 人間への依頼
 
-### 依頼1：Bot のトークンを登録する（フェーズ D）
-
-トークンは Claude に送らず、ご自身のターミナルで扱ってください。
-
-1. Bot がまだサーバーに招待されていなければ、次の URL をブラウザで開き、クロッキー用のサーバーを選んで **認証** する
-   `https://discord.com/oauth2/authorize?client_id=1579795519881084950&scope=bot&permissions=68608`
-2. <https://discord.com/developers/applications> → **Croquis Log** → 左メニュー **Bot** → **Reset Token** → **Yes, do it!** → **Copy**（まだ控えていなければ）
-3. Windows のスタートメニューから **PowerShell** を開き（Claude Code の外の普通のターミナル）、次を1行ずつ実行する
-
-   ```powershell
-   cd （このリポジトリのフォルダ）\worker
-   $env:DISCORD_TOKEN = "ここにトークンを貼る"; node tools/connect-once.mjs; Remove-Item Env:DISCORD_TOKEN
-   ```
-
-   `接続成功: Croquis Log` のように出れば OK
-
-4. 同じ PowerShell で次を実行し、`Enter a secret value:` と聞かれたらトークンを貼り付けて Enter
-
-   ```powershell
-   npx.cmd wrangler secret put DISCORD_TOKEN
-   ```
-
-   `Success! Uploaded secret DISCORD_TOKEN` と出れば完了。Claude に「登録した」と伝える
-5. メモ帳などに控えたトークンは消す
-
-登録すると、1分以内に Worker が動き始める。最初の1回はチャンネルの現在位置を記録するだけなので、**登録から1〜2分たってから**画像を投稿してほしい（それより前の投稿は取り込まれない）。
-
-### 依頼2：実機での確認（フェーズ G）
-
-依頼1 から1〜2分たってから行う。
-
-1. クロッキー用チャンネルに画像を1枚貼る（12/4 の絵でもよい。記録は投稿した日＝12/8 になる）
-   - 1分以内に Bot が「🟡 受け付けました」と削除キーを返信し、サイトの今日のマスが黄色になる
-   - 約5〜6分後に返信が「🟢 公開しました」に変わり、マスが緑になって画像が出る
-2. 誤爆テスト（戻ってから）：画像をもう1枚貼り、Bot の返信が来たら5分以内に元の投稿を消す → 数分後に Bot の返信も消え、記録されない
-3. 削除テスト（戻ってから）：テスト用の投稿の削除キーを、削除専用ページ <https://nagaimodon.github.io/croquis-tracker/delete/> に入れて削除する → 記録と画像が消える
-
-結果は Claude が `wrangler tail` と D1 のクエリで確認する。
+現在なし（依頼1：トークンの登録、依頼2：実機での確認は、どちらも 2026-12-08 に完了）。
 
 ---
 
@@ -155,17 +118,27 @@
 - [x] Playwright で撮ったスクリーンショット（デスクトップとスマホ）に崩れがない
 - [x] Worker がデプロイされ、`/api/data` が JSON を返す（2026-12-08 確認。本番 API につないだサイトもエラーなし）
 - [x] GitHub Pages が公開され、サイトにエラーが表示されない（2026-12-08 確認）
-- [ ] 実機での確認
-  - [ ] 画像を投稿すると、1分以内に Bot が削除キーを返信し、サイトの今日のマスが黄色になる
-  - [ ] 約5〜6分後に返信が「公開しました」に変わり、マスが緑になって画像が表示される
-  - [ ] 画像を投稿し、5分以内に元のメッセージを消すと、Bot の返信も消えて記録されない
-  - [ ] サイトから削除キーで削除すると、記録と画像が消える
+- [x] 実機での確認（2026-12-08 オーナーが確認。2026-12-09 に D1・KV のクエリで裏付け）
+  - [x] 画像を投稿すると、1分以内に Bot が削除キーを返信し、サイトの今日のマスが黄色になる
+  - [x] 約5〜6分後に返信が「公開しました」に変わり、マスが緑になって画像が表示される
+  - [x] 画像を投稿し、5分以内に元のメッセージを消すと、Bot の返信も消えて記録されない
+  - [x] サイトから削除キーで削除すると、記録と画像が消える
 - [x] README.md に、オーナーが一人で運用できる手順が書かれている
-- [ ] `PROGRESS.md` に最終結果・公開 URL・残った課題がまとめられている
+- [x] `PROGRESS.md` に最終結果・公開 URL・残った課題がまとめられている
+
+## 最終結果（2026-12-09）
+
+- 公開 URL：<https://nagaimodon.github.io/croquis-tracker/>（API：`https://croquis-tracker.croquis-tracker-worker.workers.dev`）
+- 実機での確認：2026-12-08 に、オーナーが投稿の公開、誤爆の取り消し、削除キーでの削除が正しく動くことを確かめた
+- D1・KV のクエリでも裏付けた（2026-12-09）
+  - D1：posts 10件（過去分9件＋12/8 の1件）、すべて `done`。待機中のまま残った投稿はない。images 10件で、投稿と結びつかない画像もない
+  - KV：キー10件で、D1 の images と一致する
+  - よって、誤爆テストと削除テストの投稿は、D1・KV のどちらにも残っていない
+- テスト：44件すべて成功
 
 ## 残った課題・メモ
 
-- **画像の縮小（メディアプロキシ）が効いていない**：取り込んだ9枚は、どれも元画像（2039×2894 の JPEG・PNG、600〜800KB）のまま保存された。プロキシでの縮小・WebP 変換が失敗し、仕様どおり元画像に切り替わったため。表示と保存には問題なく、KV の 1GB に対して1日1枚でも数年はもつ。原因を調べるため、失敗したときのステータスをログに出すようにした。次に投稿したときに `npx wrangler tail` で `image fetch failed (proxy)` の行を確認する
+- **画像の縮小（メディアプロキシ）が効いていない**：取り込んだ9枚は、どれも元画像（2039×2894 の JPEG・PNG、600〜800KB）のまま保存された。プロキシでの縮小・WebP 変換が失敗し、仕様どおり元画像に切り替わったため。表示と保存には問題なく、KV の 1GB に対して1日1枚でも数年はもつ。原因を調べるため、失敗したときのステータスをログに出すようにした。12/8 の実機の投稿も、元の PNG（2894×2039）のまま保存された。原因は、Cloudflare のダッシュボード（Workers & Pages → croquis-tracker → Logs）で `image fetch failed (proxy)` の行を見ると分かる。Claude はトークンを持たないため、プロキシの URL を直接試すことはできない
 
 - `npm install` 時に `workerd` などのインストールスクリプトが npm の設定で止められている。`wrangler deploy --dry-run` は成功したので、デプロイには影響しない見込み（`wrangler dev` を使う場合は要確認）
 - 作業フォルダの `croquis-tracker.zip`（以前の実装）は `.gitignore` で除外している。不要なら削除してよい（削除は未実施）
