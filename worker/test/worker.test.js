@@ -93,6 +93,7 @@ describe("新着の取り込み", () => {
     const body = posts_[0].body;
     assert.deepEqual(body.message_reference.message_id, img.id);
     assert.deepEqual(body.allowed_mentions, { parse: [], replied_user: false });
+    assert.equal(body.flags, 4096, "通知なしで送る");
     assert.match(body.content, /<t:\d+:R>/);
     const key = extractKey(body.content);
     assert.ok(key);
@@ -254,6 +255,7 @@ describe("過去分の取り込み（バックフィル）", () => {
     assert.match(replies[0].body.content, /過去の投稿（2026-11-08 の分）/);
     assert.ok(extractKey(replies[0].body.content));
     assert.deepEqual(replies[0].body.allowed_mentions, { parse: [], replied_user: false });
+    assert.equal(replies[0].body.flags, 4096, "通知なしで送る");
 
     // 最後まで繰り返す
     for (let i = 0; i < 6; i++) await backfillOld(env);

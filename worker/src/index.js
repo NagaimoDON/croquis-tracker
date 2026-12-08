@@ -9,6 +9,8 @@ const MAX_SIDE = 1600; // 保存時の長辺(px)
 const KV_MAX_BYTES = 25 * 1024 * 1024; // KVの値の上限
 const KEY_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"; // 紛らわしい文字(i,l,o,0,1)を除外
 const MAX_PAGES = 5;
+// Discord のメッセージフラグ SUPPRESS_NOTIFICATIONS（@silent と同じ。プッシュ通知・デスクトップ通知を出さない）
+const SUPPRESS_NOTIFICATIONS = 1 << 12;
 // 過去分の取り込み（バックフィル）で1回の起動に登録する最大件数（Discordの送信レート制限に配慮）
 const BACKFILL_PER_RUN = 3;
 // 無料プランは1回の起動で外部へのサブリクエストが50件まで。余裕を残して45件で打ち切り、残りは次回に回す
@@ -191,6 +193,7 @@ async function registerMessage(env, m, { backfill = false } = {}) {
     content: backfill ? backfillText(key, dayOf(postedAt, startHour(env))) : pendingText(key, publishAt),
     message_reference: { message_id: m.id, fail_if_not_exists: false },
     allowed_mentions: { parse: [], replied_user: false },
+    flags: SUPPRESS_NOTIFICATIONS,
   });
   if (res.ok) {
     const reply = await res.json();
