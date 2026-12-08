@@ -1,0 +1,15 @@
+{
+  "name": "croquis-tracker-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\"",
+    "deploy": "wrangler deploy",
+    "tail": "wrangler tail",
+    "shots": "node tools/screenshot.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.2",
+    "wrangler": "^4.171.1"
+  }
+}

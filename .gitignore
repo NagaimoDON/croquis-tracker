@@ -1,0 +1,6 @@
+.wrangler/
+node_modules/
+.dev.vars
+.env
+*.zip
+site-test/node_modules/

@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Croquis Log</title>
+<style>
+  :root {
+    --bg: #fbfaf7;
+    --fg: #1d1d1b;
+    --muted: #6f6c66;
+    --line: #e4e1da;
+    --card: #ffffff;
+    --none: #e7e5e0;
+    --pending: #e8b730;
+    --done: #2f9e55;
+    --accent: #2f9e55;
+    --select: #2f6fdd;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141413;
+      --fg: #ecebe7;
+      --muted: #9a978f;
+      --line: #2c2b28;
+      --card: #1c1c1a;
+      --none: #2a2926;
+      --pending: #d9a520;
+      --done: #3fb267;
+      --accent: #3fb267;
+    --select: #6ea2ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", system-ui, sans-serif;
+    line-height: 1.6;
+  }
+  main { max-width: 920px; margin: 0 auto; padding: 32px 16px 64px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 1.6rem; margin: 0; letter-spacing: .02em; }
+  h1 span { color: var(--muted); font-weight: 400; font-size: .95rem; margin-left: .5em; }
+  .updated { color: var(--muted); font-size: .8rem; }
+
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 24px 0; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .stat b { display: block; font-size: 1.7rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .stat small { color: var(--muted); font-size: .8rem; }
+  .stat.today b { font-size: 1.1rem; padding-top: .35rem; }
+
+  .heat-card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .heat-scroll { overflow-x: auto; padding-bottom: 4px; }
+  .heat { display: grid; grid-template-columns: auto 1fr; gap: 4px 0; width: max-content; padding: 3px 3px 3px 0; }
+  .months { grid-column: 2; position: relative; height: 16px; font-size: .7rem; color: var(--muted); }
+  .months span { position: absolute; top: 0; white-space: nowrap; }
+  .wdays { position: sticky; left: 0; z-index: 1; background: var(--card); padding-right: 8px; display: grid; grid-template-rows: repeat(7, 12px); gap: 3px; font-size: .65rem; color: var(--muted); line-height: 12px; }
+  .grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 12px); grid-auto-columns: 12px; gap: 3px; }
+  .cell { width: 12px; height: 12px; border-radius: 3px; background: var(--none); border: 0; padding: 0; cursor: pointer; }
+  .cell.pending { background: var(--pending); }
+  .cell.done { background: var(--done); }
+  .cell.future { background: transparent; cursor: default; }
+  .cell.today { outline: 1.5px solid var(--fg); outline-offset: 1px; }
+  .cell.selected { outline: 2px solid var(--select); outline-offset: 1px; }
+  .legend { display: flex; gap: 14px; justify-content: flex-end; margin-top: 10px; font-size: .75rem; color: var(--muted); flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+
+  .day-head { display: flex; align-items: baseline; gap: 10px; margin: 32px 0 12px; }
+  .day-head h2 { font-size: 1.1rem; margin: 0; }
+  .badge { font-size: .75rem; padding: 1px 8px; border-radius: 999px; color: #fff; }
+  .badge.done { background: var(--done); }
+  .badge.pending { background: var(--pending); color: #1d1d1b; }
+  .badge.none { background: var(--none); color: var(--muted); }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+  .gallery a { display: block; background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; aspect-ratio: 3 / 4; }
+  .gallery img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .empty { color: var(--muted); font-size: .9rem; padding: 24px 0; }
+
+  footer { margin-top: 56px; border-top: 1px solid var(--line); padding-top: 16px; font-size: .85rem; color: var(--muted); }
+  details summary { cursor: pointer; }
+  .del { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .del input { flex: 1; min-width: 180px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--fg); font-family: ui-monospace, monospace; }
+  .del button { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }
+  .del-msg { margin-top: 6px; min-height: 1.4em; }
+  .error { color: #c0392b; }
+  .banner { margin: 16px 0 0; padding: 10px 14px; border-radius: 8px; border: 1px solid #e0a39b; background: #fdf0ee; color: #8e2a1d; font-size: .9rem; }
+  @media (prefers-color-scheme: dark) { .banner { background: #3a1f1b; border-color: #6e3329; color: #f3c3ba; } }
+
+  @media (max-width: 520px) {
+    .stats { grid-template-columns: 1fr 1fr; }
+    .stat.today { grid-column: span 2; }
+    .gallery { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Croquis Log<span>毎日クロッキー</span></h1>
+    <div class="updated" id="updated">読み込み中…</div>
+  </header>
+  <div class="banner" id="banner" role="alert" hidden>サーバー（API）に接続できませんでした。しばらくしてから再読み込みしてください。</div>
+
+  <section class="stats">
+    <div class="stat"><b id="streak">–</b><small>連続日数</small></div>
+    <div class="stat"><b id="total">–</b><small>累計日数</small></div>
+    <div class="stat today"><b id="todayStatus">–</b><small>今日</small></div>
+  </section>
+
+  <section class="heat-card">
+    <div class="heat-scroll" id="heatScroll">
+      <div class="heat">
+        <div class="months" id="months"></div>
+        <div class="wdays"><span></span><span>月</span><span></span><span>水</span><span></span><span>金</span><span></span></div>
+        <div class="grid" id="grid"></div>
+      </div>
+    </div>
+    <div class="legend">
+      <span><i style="background:var(--none)"></i>なし</span>
+      <span><i style="background:var(--pending)"></i>待機中</span>
+      <span><i style="background:var(--done)"></i>やった</span>
+    </div>
+  </section>
+
+  <section>
+    <div class="day-head"><h2 id="dayTitle"></h2><span class="badge" id="dayBadge"></span></div>
+    <div class="gallery" id="gallery"></div>
+  </section>
+
+  <footer>
+    <p>日付は毎朝4:00（JST）に切り替わります。</p>
+    <details>
+      <summary>投稿を削除する</summary>
+      <form class="del" id="delForm">
+        <input id="delKey" placeholder="削除キー（例: abcd-efgh-jkmn）" autocomplete="off" required>
+        <button type="submit">削除</button>
+      </form>
+      <div class="del-msg" id="delMsg"></div>
+    </details>
+  </footer>
+</main>
+
+<script>
+// ↓ デプロイしたWorkerのURLに書き換える
+const API = "https://croquis-tracker.<サブドメイン>.workers.dev";
+
+const WEEKS = 53;
+const $ = (id) => document.getElementById(id);
+let state = null;
+let selected = null;
+
+// "YYYY-MM-DD" ⇔ UTC日付として計算（タイムゾーンの影響を受けない）
+const toDate = (s) => new Date(s + "T00:00:00Z");
+const toStr = (d) => d.toISOString().slice(0, 10);
+const addDays = (s, n) => { const d = toDate(s); d.setUTCDate(d.getUTCDate() + n); return toStr(d); };
+const fmtDay = (s) => {
+  const d = toDate(s);
+  return `${d.getUTCFullYear()}年${d.getUTCMonth() + 1}月${d.getUTCDate()}日（${"日月火水木金土"[d.getUTCDay()]}）`;
+};
+
+function buildDays(posts) {
+  const days = new Map(); // day -> {status, images}
+  for (const p of posts) {
+    const e = days.get(p.day) || { status: "none", images: [] };
+    if (p.status === "done") e.status = "done";
+    else if (p.status === "pending" && e.status !== "done") e.status = "pending";
+    e.images.push(...p.images);
+    days.set(p.day, e);
+  }
+  return days;
+}
+
+function streakOf(days, today) {
+  // 今日がまだ完了していなければ昨日から数える
+  let d = days.get(today)?.status === "done" ? today : addDays(today, -1);
+  let n = 0;
+  while (days.get(d)?.status === "done") { n++; d = addDays(d, -1); }
+  return n;
+}
+
+function render() {
+  const { today, days } = state;
+  const statusOf = (d) => days.get(d)?.status || "none";
+
+  // 統計
+  $("streak").textContent = streakOf(days, today);
+  $("total").textContent = [...days.values()].filter((e) => e.status === "done").length;
+  $("todayStatus").textContent = { done: "やった！", pending: "待機中…", none: "まだ" }[statusOf(today)];
+
+  // ヒートマップ（日曜始まり）
+  const todayDow = toDate(today).getUTCDay();
+  const start = addDays(today, -(WEEKS - 1) * 7 - todayDow);
+  const grid = $("grid");
+  const months = $("months");
+  grid.innerHTML = "";
+  months.innerHTML = "";
+  let lastMonth = -1;
+
+  for (let w = 0; w < WEEKS; w++) {
+    for (let r = 0; r < 7; r++) {
+      const d = addDays(start, w * 7 + r);
+      const cell = document.createElement("button");
+      cell.className = "cell";
+      if (d > today) {
+        cell.classList.add("future");
+        cell.disabled = true;
+      } else {
+        const st = statusOf(d);
+        if (st !== "none") cell.classList.add(st);
+        if (d === today) cell.classList.add("today");
+        if (d === selected) cell.classList.add("selected");
+        cell.title = `${fmtDay(d)}：${{ done: "やった", pending: "待機中", none: "なし" }[st]}`;
+        cell.onclick = () => { selected = d; render(); };
+      }
+      grid.appendChild(cell);
+
+      if (r === 0) {
+        const m = toDate(d).getUTCMonth();
+        if (m !== lastMonth) {
+          if (w < WEEKS - 2) {
+            const span = document.createElement("span");
+            span.textContent = `${m + 1}月`;
+            span.style.left = `${w * 15}px`;
+            months.appendChild(span);
+          }
+          lastMonth = m;
+        }
+      }
+    }
+  }
+
+  // 選択日のギャラリー
+  const sel = selected || today;
+  const entry = days.get(sel);
+  const st = entry?.status || "none";
+  $("dayTitle").textContent = fmtDay(sel);
+  const badge = $("dayBadge");
+  badge.className = `badge ${st}`;
+  badge.textContent = { done: "やった", pending: "待機中", none: "なし" }[st];
+
+  const gallery = $("gallery");
+  gallery.innerHTML = "";
+  if (entry?.images.length) {
+    for (const img of entry.images) {
+      const a = document.createElement("a");
+      a.href = img.src;
+      a.target = "_blank";
+      a.rel = "noopener";
+      const el = document.createElement("img");
+      el.src = img.src;
+      el.loading = "lazy";
+      el.alt = `${fmtDay(sel)}のクロッキー`;
+      a.appendChild(el);
+      gallery.appendChild(a);
+    }
+  } else {
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = st === "pending" ? "公開待ちです。数分後に表示されます。" : "この日の記録はありません。";
+    gallery.appendChild(p);
+  }
+}
+
+async function load() {
+  try {
+    const res = await fetch(`${API}/api/data`, { cache: "no-store" });
+    if (!res.ok) throw new Error(res.status);
+    const data = await res.json();
+    const firstLoad = !state;
+    state = { today: data.today, days: buildDays(data.posts) };
+
+    if (firstLoad) {
+      // 初期表示は今日。今日の画像がなければ直近の記録日
+      const doneDays = [...state.days.entries()].filter(([, e]) => e.images.length).map(([d]) => d).sort();
+      selected = state.days.get(state.today)?.images.length ? state.today : doneDays.at(-1) || state.today;
+    }
+    render();
+    if (firstLoad) $("heatScroll").scrollLeft = $("heatScroll").scrollWidth;
+    $("updated").textContent = `更新: ${new Date().toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}`;
+    $("updated").classList.remove("error");
+    $("banner").hidden = true;
+  } catch (e) {
+    $("updated").textContent = "データを取得できませんでした";
+    $("updated").classList.add("error");
+    $("banner").hidden = false;
+  }
+}
+
+$("delForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const key = $("delKey").value.trim();
+  if (!key || !confirm("この削除キーの投稿を削除します。よろしいですか？")) return;
+  const msg = $("delMsg");
+  msg.className = "del-msg";
+  msg.textContent = "削除中…";
+  try {
+    const res = await fetch(`${API}/api/delete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key }),
+    });
+    if (res.status === 404) throw new Error("削除キーが見つかりません");
+    if (!res.ok) throw new Error("削除に失敗しました");
+    const r = await res.json();
+    msg.textContent = `削除しました（画像${r.images}枚）`;
+    $("delKey").value = "";
+    selected = null;
+    state = null;
+    load();
+  } catch (e) {
+    msg.className = "del-msg error";
+    msg.textContent = e.message;
+  }
+});
+
+load();
+setInterval(load, 60_000);
+</script>
+</body>
+</html>
