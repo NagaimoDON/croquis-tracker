@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test \"test/**/*.test.js\"",
-    "deploy": "wrangler deploy",
+    "deploy": "node tools/deploy.mjs",
     "tail": "wrangler tail",
     "shots": "node tools/screenshot.mjs"
   },

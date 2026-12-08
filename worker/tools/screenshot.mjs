@@ -8,7 +8,9 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const outDir = root + "screenshots/";
 mkdirSync(outDir, { recursive: true });
 // API の URL だけテスト用に差し替えたHTMLを、偽のオリジンから配信する
-const html = readFileSync(root + "docs/index.html", "utf8").replace(/const API = ".*?";/, 'const API = "https://api.example";');
+const html = readFileSync(root + "docs/index.html", "utf8");
+// config.js はテスト用の API を指すものに差し替える
+const fakeConfig = 'window.CROQUIS_API = "https://api.example";';
 const page_url = "https://site.example/";
 
 const dayOf = (ms) => new Date(ms + 5 * 3600_000).toISOString().slice(0, 10);
@@ -57,6 +59,7 @@ for (const c of cases) {
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   page.on("pageerror", (e) => errors.push(e.message));
   await page.route(page_url, (r) => r.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: html }));
+  await page.route("**/config.js", (r) => r.fulfill({ contentType: "text/javascript", body: fakeConfig }));
   await page.route("**/api/data", (r) =>
     c.fail ? r.abort("connectionrefused") : r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(fakeData()) }));
   await page.route("**/img/*", (r) => r.fulfill({ status: 200, contentType: "image/svg+xml", body: svg(r.request().url().split("/").pop()) }));
@@ -85,7 +88,7 @@ for (const c of cases) {
   await ctx.close();
 }
 // 削除ページ（docs/delete/index.html）
-const delHtml = readFileSync(root + "docs/delete/index.html", "utf8").replace(/const API = ".*?";/, 'const API = "https://api.example";');
+const delHtml = readFileSync(root + "docs/delete/index.html", "utf8");
 const delResults = [];
 for (const c of [
   { name: "delete-desktop", width: 1100, height: 700, scheme: "light", key: "abcd-efgh-jkmn", status: 200 },
@@ -100,6 +103,7 @@ for (const c of [
   page.on("dialog", (d) => d.accept());
   let sent = null;
   await page.route("https://site.example/delete/", (r) => r.fulfill({ contentType: "text/html; charset=utf-8", body: delHtml }));
+  await page.route("**/config.js", (r) => r.fulfill({ contentType: "text/javascript", body: fakeConfig }));
   await page.route("**/api/delete", (r) => {
     sent = JSON.parse(r.request().postData());
     return r.fulfill({ status: c.status, contentType: "application/json", body: c.status === 200 ? '{"deleted":"1","images":2}' : '{"error":"invalid_key"}' });

@@ -126,9 +126,9 @@
 
 </main>
 
+<script src="config.js"></script>
 <script>
-// ↓ デプロイしたWorkerのURLに書き換える
-const API = "https://croquis-tracker.croquis-tracker-worker.workers.dev";
+const API = String(window.CROQUIS_API || "").replace(/\/+$/, ""); // config.js で設定する
 
 const WEEKS = 53;
 const $ = (id) => document.getElementById(id);

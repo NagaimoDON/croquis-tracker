@@ -1,0 +1,30 @@
+# このファイルから tools/deploy.mjs が wrangler.toml を作る（wrangler.toml は Git に入れない）
+# 二重波かっこの部分は自動で埋まるので、ここは書き換えなくてよい
+name = "croquis-tracker"
+main = "src/index.js"
+compatibility_date = "2026-09-01"
+
+# ダッシュボードの Logs でログを見られるようにする（無料枠内）
+[observability]
+enabled = true
+
+# 1分ごとに Discord を確認する
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+CHANNEL_ID = "{{CHANNEL_ID}}"
+ALLOWED_ORIGIN = "{{ALLOWED_ORIGIN}}"
+GRACE_MINUTES = "{{GRACE_MINUTES}}"
+DAY_START_HOUR = "{{DAY_START_HOUR}}"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "croquis"
+database_id = "{{D1_ID}}"
+
+[[kv_namespaces]]
+binding = "IMAGES"
+id = "{{KV_ID}}"
+
+# DISCORD_TOKEN は secret（deploy.mjs が登録する）

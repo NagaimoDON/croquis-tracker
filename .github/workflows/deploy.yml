@@ -1,0 +1,120 @@
+# Worker（Cloudflare）とサイト（GitHub Pages）をまとめてデプロイする
+# 必要な設定は README の「自分用に作る」を参照
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      backfill:
+        description: "チャンネルにある過去の画像も取り込む（初回だけ有効）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CHANNEL_ID: ${{ vars.CHANNEL_ID }}
+        run: |
+          missing=""
+          [ -z "$CF_TOKEN" ] && missing="$missing Secret:CLOUDFLARE_API_TOKEN"
+          [ -z "$CF_ACCOUNT" ] && missing="$missing Variable:CLOUDFLARE_ACCOUNT_ID"
+          [ -z "$CHANNEL_ID" ] && missing="$missing Variable:CHANNEL_ID"
+          if [ -n "$missing" ]; then
+            echo "::notice::設定が足りないのでデプロイを飛ばしました（未設定:$missing）。README の「自分用に作る」を参照してください。"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    needs: check
+    if: needs.check.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+
+      - name: 依存パッケージを入れる
+        run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+
+      - name: テスト
+        run: npm test
+
+      - name: Bot を一度 Gateway に接続する（初回にメッセージ送信を許可させるため）
+        env:
+          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+        run: |
+          if [ -z "$DISCORD_TOKEN" ]; then
+            echo "::warning::Secret DISCORD_TOKEN が未設定です。Bot が動きません。"
+          else
+            node tools/connect-once.mjs
+          fi
+
+      - name: Cloudflare にデプロイ
+        id: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CHANNEL_ID: ${{ vars.CHANNEL_ID }}
+          ALLOWED_ORIGIN: ${{ vars.ALLOWED_ORIGIN }}
+          GRACE_MINUTES: ${{ vars.GRACE_MINUTES }}
+          DAY_START_HOUR: ${{ vars.DAY_START_HOUR }}
+          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+        run: |
+          # ALLOWED_ORIGIN を指定しなければ、このリポジトリの GitHub Pages のオリジンにする
+          if [ -z "$ALLOWED_ORIGIN" ]; then
+            export ALLOWED_ORIGIN="https://${GITHUB_REPOSITORY_OWNER,,}.github.io"
+          fi
+          if [ "${{ inputs.backfill }}" = "true" ]; then
+            node tools/deploy.mjs --backfill
+          else
+            node tools/deploy.mjs
+          fi
+
+      - name: サイトを組み立てる（config.js に Worker の URL を入れる）
+        env:
+          WORKER_URL: ${{ steps.worker.outputs.worker_url }}
+        run: |
+          rm -rf ../_site && cp -r ../docs ../_site
+          printf 'window.CROQUIS_API = "%s";\n' "$WORKER_URL" > ../_site/config.js
+          cat ../_site/config.js
+
+      - id: pages
+        uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - uses: actions/deploy-pages@v4

@@ -72,9 +72,9 @@
   <a class="back" href="../">← 記録に戻る</a>
 </main>
 
+<script src="../config.js"></script>
 <script>
-// ↓ デプロイした Worker の URL（トップページの index.html と同じ値にする）
-const API = "https://croquis-tracker.croquis-tracker-worker.workers.dev";
+const API = String(window.CROQUIS_API || "").replace(/\/+$/, ""); // config.js で設定する
 
 const $ = (id) => document.getElementById(id);
 

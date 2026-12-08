@@ -138,6 +138,17 @@
 - 削除フォームをトップページから外し、専用ページ <https://nagaimodon.github.io/croquis-tracker/delete/> にした。トップページからはリンクしない。検索エンジンに載らないよう `noindex` を付けた
 - Playwright で、トップページに削除へのリンクやフォームがないこと、削除ページの成功・キー違い・形式違いの表示、はみ出しとコンソールエラーがないことを確認した
 
+### 追加：fork した人がブラウザだけで公開できるようにする（2026-12-08、オーナーの指示）
+
+- `.github/workflows/deploy.yml`：GitHub の Secrets（`CLOUDFLARE_API_TOKEN`・`DISCORD_TOKEN`）と Variables（`CLOUDFLARE_ACCOUNT_ID`・`CHANNEL_ID`）を入れて Run workflow を押すと、テスト → Bot の Gateway 接続 → D1・KV の確保 → スキーマ適用 → Worker のデプロイ → トークン登録 → サイトの公開まで行う。設定が足りないときは失敗にせず、注意を出して飛ばす。過去の画像の取り込みは Run workflow のチェックで選べる（初回だけ有効）
+- `worker/tools/deploy.mjs`：上の Cloudflare 側の処理。手元からも `npm run deploy` で使える。何度実行しても同じ結果になる
+- `wrangler.toml` はテンプレート（`wrangler.template.toml`）から生成するようにし、Git から外した。作者の ID がリポジトリに残らない
+- サイトの API の URL は `docs/config.js` にまとめ、Actions が公開時に書き換える
+- Workers Logs（`[observability]`）を有効にし、ダッシュボードでログを見られるようにした
+- README は fork して使う人向けに短く書き直した
+- 確認したこと：テスト44件成功。`deploy.mjs` を作者のアカウントで実行し、既存の D1・KV を見つけて使い回すこと、生成した設定が以前と一致することを確認した。Variables（`CHANNEL_ID`・`CLOUDFLARE_ACCOUNT_ID`）は作者のリポジトリに登録済み
+- **未確認**：D1・KV を新しく作る流れ（新しいアカウントがないため）と、Actions でのデプロイの全体（作者のリポジトリに Cloudflare の API トークンがないため）。作者のリポジトリは、今は従来どおり `main` の `/docs` から Pages を公開している
+
 ## 完了条件
 
 - [x] `npm test` がすべて通る

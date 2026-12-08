@@ -107,14 +107,17 @@ croquis-tracker/
 ├─ README.md            … オーナー向けのセットアップ・運用手順
 ├─ .gitignore           … .wrangler/ node_modules/ .dev.vars を必ず含める
 ├─ worker/
-│  ├─ wrangler.toml
+│  ├─ wrangler.template.toml … wrangler.toml の元。wrangler.toml は tools/deploy.mjs が生成し、Git に入れない
 │  ├─ package.json      … wrangler を devDependency に入れる。テスト用スクリプトも置く
 │  ├─ schema.sql
 │  ├─ src/index.js
 │  ├─ test/             … node:test によるテスト
-│  └─ tools/connect-once.mjs
+│  └─ tools/           … connect-once.mjs、deploy.mjs（D1・KV の確保からデプロイまで）、screenshot.mjs
 └─ docs/
-   └─ index.html        … サイト本体（HTML・CSS・JS を1ファイルにまとめる）
+   ├─ index.html        … サイト本体（HTML・CSS・JS を1ファイルにまとめる）
+   ├─ delete/index.html … 削除専用ページ
+   └─ config.js         … API の URL（Actions でデプロイすると自動で書き換わる）
+.github/workflows/deploy.yml … fork した人がブラウザだけで公開できるようにするデプロイ（2026-12-08 追加）
 ```
 
 同じフォルダに以前の実装（`worker/src/index.js` や `docs/index.html`）がすでにある場合は、それを土台にする。この指示書と食い違う箇所は、指示書に合わせて直す。
@@ -170,8 +173,8 @@ croquis-tracker/
 
 ## 5. サイトの実装要件（docs/index.html）
 
-- 1ファイルで完結させる。外部ライブラリは使わない
-- 冒頭に `const API = "https://croquis-tracker.<サブドメイン>.workers.dev";` を置き、デプロイ後に実際の URL に書き換える
+- 1ファイルで完結させる（API の URL だけは共通の config.js から読む）。外部ライブラリは使わない
+- API の URL は `docs/config.js` の `window.CROQUIS_API` に置く（2026-12-08 オーナーの指示で、fork しやすくするため変更）
 - 表示する内容
   - 統計：**連続日数**（今日がまだ緑でなければ昨日から数える）、**累計日数**、**今日の状態**（やった！／待機中…／まだ）
   - ヒートマップ：53週分、日曜始まり、右端が今日。月のラベルと曜日のラベル（月・水・金）を付ける。今日のマスは枠線で示す。未来の日はマスを出さない
