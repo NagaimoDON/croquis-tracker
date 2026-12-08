@@ -30,7 +30,7 @@
 3. Windows のスタートメニューから **PowerShell** を開き（Claude Code の外の普通のターミナル）、次を1行ずつ実行する
 
    ```powershell
-   cd C:\Users\akihi\Documents\_claude_folder\crq_tracker\worker
+   cd （このリポジトリのフォルダ）\worker
    $env:DISCORD_TOKEN = "ここにトークンを貼る"; node tools/connect-once.mjs; Remove-Item Env:DISCORD_TOKEN
    ```
 
