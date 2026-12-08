@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { snowflakeAt, renderTemplate, readVars, parseWorkerUrl, extractJson, validate } from "../tools/deploy-lib.mjs";
+import { snowflakeAt, renderTemplate, readVars, parseWorkerUrl, extractJson, validate, withoutImagesBinding } from "../tools/deploy-lib.mjs";
 
 const ok = { CHANNEL_ID: "1548342236750549033", ALLOWED_ORIGIN: "https://someone.github.io", GRACE_MINUTES: "5", DAY_START_HOUR: "4" };
 
@@ -39,4 +39,12 @@ test("deploy の出力から URL、list の出力から JSON を取り出す", (
   assert.equal(parseWorkerUrl(out), "https://croquis-tracker.my-sub.workers.dev");
   assert.equal(parseWorkerUrl("nothing"), null);
   assert.deepEqual(extractJson(' ⛅️ wrangler\n[{"name":"croquis","uuid":"u"}]\n'), [{ name: "croquis", uuid: "u" }]);
+});
+
+test("withoutImagesBinding は [images] の節だけを取り除く", () => {
+  const t = readFileSync(new URL("../wrangler.template.toml", import.meta.url), "utf8");
+  const out = withoutImagesBinding(t);
+  assert.ok(!out.includes("[images]") && !out.includes('binding = "RESIZE"'));
+  assert.ok(out.includes("[[kv_namespaces]]") && out.includes("# DISCORD_TOKEN"));
+  assert.equal(out.split("\n").length, t.split("\n").length - 4);
 });

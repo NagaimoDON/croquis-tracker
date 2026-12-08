@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import {
   dayOf, randomKey, sha256, stripExif, extractKey, pendingText, doneText,
   pollNewMessages, finalizePending, runScheduled, handleFetch, downloadImage, backfillOld,
+  describeFailure, redactSecrets,
 } from "../src/index.js";
-import { makeEnv, mockFetch, jsonRes, snowflake, imageMsg, insertPost, sampleJpeg } from "./helpers.js";
+import { makeEnv, mockFetch, jsonRes, snowflake, imageMsg, insertPost, sampleJpeg, fakeResize } from "./helpers.js";
 
 let mock;
 afterEach(() => mock?.restore());
@@ -300,7 +301,7 @@ describe("過去分の取り込み（バックフィル）", () => {
       if (m === "POST") { replyContent = body.content; return jsonRes({ id: "r40" }); }
       if (m === "GET" && url.endsWith("/messages/40")) return jsonRes(old);
       if (m === "GET" && url.endsWith("/messages/r40")) return jsonRes({ id: "r40", content: replyContent });
-      if (url.startsWith("https://media.discordapp.net/")) return new Response(new Uint8Array([1]), { headers: { "Content-Type": "image/webp" } });
+      if (url.startsWith("https://cdn.discordapp.com/")) return new Response(new Uint8Array([1]), { headers: { "Content-Type": "image/webp" } });
       if (m === "PATCH") return jsonRes({ id: "r40" });
     });
     await runScheduled(env); // 登録
@@ -353,12 +354,13 @@ describe("猶予後の確定処理", () => {
   });
 
   test("残っていれば画像を保存して完了にし、返信を書き換える", async () => {
-    const env = makeEnv();
+    const { full, withoutExif } = sampleJpeg();
+    const env = makeEnv({ RESIZE: fakeResize({ width: 3200, height: 2400, out: webp }) });
     await insertPost(env, { message_id: "50", posted_at: Date.now() - 6 * 60_000, reply_id: "r50" });
     mock = mockFetch((m, url) => {
       if (m === "GET" && url.endsWith("/messages/50")) return jsonRes(imageMsg("50", 0));
-      if (m === "GET" && url.startsWith("https://media.discordapp.net/"))
-        return new Response(webp, { headers: { "Content-Type": "image/webp" } });
+      if (m === "GET" && url.startsWith("https://cdn.discordapp.com/"))
+        return new Response(full, { headers: { "Content-Type": "image/jpeg" } });
       if (m === "GET" && url.endsWith("/messages/r50")) return jsonRes({ id: "r50", content: pendingText("abcd-efgh-jkmn", 1) });
       if (m === "PATCH") return jsonRes({ id: "r50" });
     });
@@ -369,11 +371,12 @@ describe("猶予後の確定処理", () => {
     assert.deepEqual({ ...img }, { id: "50-0", message_id: "50", content_type: "image/webp", width: 1600, height: 1200 });
     assert.deepEqual([...env.IMAGES.map.get("50-0").value], [...webp]);
 
-    const proxy = new URL(mock.calls.find((c) => c.url.startsWith("https://media.discordapp.net/")).url);
-    assert.equal(proxy.searchParams.get("format"), "webp");
-    assert.equal(proxy.searchParams.get("width"), "1600");
-    assert.equal(proxy.searchParams.get("height"), "1200");
-    assert.equal(proxy.searchParams.get("ex"), "1", "署名パラメータは残す");
+    // 縮小には EXIF を除いた画像を渡し、長辺 1600px の WebP にする
+    const r = env.RESIZE.calls;
+    assert.deepEqual([...r.inputs[0]], [...withoutExif]);
+    assert.deepEqual(r.transforms[0], { width: 1600, height: 1200, fit: "scale-down" });
+    assert.equal(r.outputs[0].format, "image/webp");
+    assert.ok(!mock.calls.some((c) => c.url.startsWith("https://media.discordapp.net/")), "メディアプロキシは使わない");
 
     const patch = mock.calls.find((c) => c.method === "PATCH");
     assert.ok(patch.url.endsWith("/messages/r50"));
@@ -407,16 +410,58 @@ describe("猶予後の確定処理", () => {
     assert.ok(!mock.calls.some((c) => c.method === "PATCH"));
   });
 
-  test("プロキシが失敗したら元画像を取得し、JPEG は EXIF を除く", async () => {
+  test("縮小用のバインディングがなければ、EXIF を除いた元画像を保存する", async () => {
     const { full, withoutExif } = sampleJpeg();
     mock = mockFetch((m, url) => {
-      if (url.startsWith("https://media.discordapp.net/")) return new Response("x", { status: 415 });
       if (url.startsWith("https://cdn.discordapp.com/")) return new Response(full, { headers: { "Content-Type": "image/jpeg" } });
     });
-    const img = await downloadImage(imageMsg("50", 0).attachments[0]);
+    const img = await downloadImage(imageMsg("50", 0).attachments[0], makeEnv());
     assert.equal(img.type, "image/jpeg");
     assert.deepEqual([...img.body], [...withoutExif]);
     assert.equal(img.w, 3200);
+  });
+
+  test("縮小に失敗したら（無料枠の超過など）元画像を保存する", async () => {
+    const { full, withoutExif } = sampleJpeg();
+    mock = mockFetch(() => new Response(full, { headers: { "Content-Type": "image/jpeg" } }));
+    const env = makeEnv({ RESIZE: fakeResize({ fail: "IMAGES_TRANSFORM_ERROR 9422" }) });
+    const img = await downloadImage(imageMsg("50", 0).attachments[0], env);
+    assert.equal(img.type, "image/jpeg");
+    assert.deepEqual([...img.body], [...withoutExif]);
+  });
+
+  test("小さい画像は拡大せず、GIF は変換しない", async () => {
+    mock = mockFetch(() => new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "image/png" } }));
+    const small = makeEnv({ RESIZE: fakeResize({ width: 800, height: 600, format: "image/png" }) });
+    const img = await downloadImage(imageMsg("50", 0).attachments[0], small);
+    assert.equal(img.type, "image/webp");
+    assert.deepEqual([img.w, img.h], [800, 600]);
+
+    const gif = makeEnv({ RESIZE: fakeResize({ format: "image/gif" }) });
+    const g = await downloadImage(imageMsg("50", 0).attachments[0], gif);
+    assert.equal(g.type, "image/png");
+    assert.equal(gif.RESIZE.calls.inputs.length, 0);
+  });
+
+  test("元画像を取得できなければ null（次回に再試行）", async () => {
+    mock = mockFetch(() => new Response("<html>x</html>", { status: 403, headers: { "Content-Type": "text/html" } }));
+    assert.equal(await downloadImage(imageMsg("50", 0).attachments[0], makeEnv({ RESIZE: fakeResize() })), null);
+  });
+
+  test("失敗のログにはホスト・パラメータ名・本文の先頭を出し、署名の値は出さない", async () => {
+    const url = "https://media.discordapp.net/attachments/1/2/c.png?ex=AAA111&is=BBB222&hm=CCC333&format=webp&width=10";
+    const res = new Response(`<html> <a href="${url}">Just a moment...</a> Bot abcdefghijklmnopqrstuvwxyz.123 ${"x".repeat(500)}</html>`,
+      { status: 403, headers: { "Content-Type": "text/html", server: "cloudflare", "cf-mitigated": "challenge" } });
+    const s = await describeFailure(url, res);
+    assert.match(s, /host=media\.discordapp\.net/);
+    assert.match(s, /params=\[ex,is,hm,format,width\]/);
+    assert.match(s, /ex=yes is=yes hm=yes/);
+    assert.match(s, /cf-mitigated=challenge/);
+    assert.match(s, /Just a moment/);
+    for (const secret of ["AAA111", "BBB222", "CCC333", "abcdefghijklmnopqrstuvwxyz"]) assert.ok(!s.includes(secret), secret);
+    const body = s.slice(s.indexOf('body="') + 6, -1);
+    assert.ok(body.length <= 200);
+    assert.equal(redactSecrets("?hm=zz&x=1"), "?hm=***&x=1");
   });
 
   test("KV の上限を超える画像は保存しない", async () => {

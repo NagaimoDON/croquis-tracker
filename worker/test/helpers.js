@@ -53,6 +53,29 @@ export function fakeKV() {
   };
 }
 
+// Cloudflare Images バインディングの偽物。info は固定の寸法を返し、変換結果は out を返す
+export function fakeResize({ width = 3200, height = 2400, format = "image/jpeg", out = new Uint8Array([0x52, 0x49, 0x46, 0x46]), fail = null } = {}) {
+  const calls = { info: 0, inputs: [], transforms: [], outputs: [] };
+  const read = async (stream) => new Uint8Array(await new Response(stream).arrayBuffer());
+  return {
+    calls,
+    async info(stream) { calls.info++; await read(stream); return { width, height, format, fileSize: 0 }; },
+    input(stream) {
+      const p = read(stream).then((b) => calls.inputs.push(b));
+      const chain = {
+        transform(t) { calls.transforms.push(t); return chain; },
+        async output(o) {
+          await p;
+          calls.outputs.push(o);
+          if (fail) throw new Error(fail);
+          return { response: () => new Response(out, { headers: { "Content-Type": o.format } }) };
+        },
+      };
+      return chain;
+    },
+  };
+}
+
 export function makeEnv(extra = {}) {
   return {
     DB: fakeD1(),
@@ -73,7 +96,7 @@ export function mockFetch(handler) {
   globalThis.fetch = async (url, init = {}) => {
     const method = init.method || "GET";
     const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ method, url: String(url), body });
+    calls.push({ method, url: String(url), body, headers: init.headers || {} });
     const r = await handler(method, String(url), body);
     return r ?? new Response("not mocked", { status: 599 });
   };

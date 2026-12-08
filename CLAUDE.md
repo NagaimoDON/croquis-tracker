@@ -151,8 +151,10 @@ croquis-tracker/
 5. 完了したら返信を書き換える。削除キーは DB に保存していないので、自分の返信の本文から読み取る
 
 ### 画像の保存
-- 縮小は Discord のメディアプロキシで行う：`proxy_url` に `format=webp&width=W&height=H` を付ける（長辺 1600px、アスペクト比は保つ）
-- プロキシで失敗したときは元画像を取得する。その場合、**JPEG なら EXIF（APP1 セグメント）を取り除いてから保存する**（GPS 情報の流出を防ぐため。純粋な JS で実装する）
+- 元画像（`url`、cdn.discordapp.com）を取得し、**JPEG なら EXIF（APP1 セグメント）を取り除く**（GPS 情報の流出を防ぐため。純粋な JS で実装する）
+- 縮小は Cloudflare Images の Workers バインディング（`[images] binding = "RESIZE"`）で行う：長辺 1600px の WebP にする（アスペクト比は保つ）。無料枠は月5,000件で、超えても課金されず失敗するだけ（2026-12-09 変更）
+  - Discord のメディアプロキシ（media.discordapp.net）は、Workers からのアクセスを Cloudflare の「Attention Required!」ページ（403）で拒否する。User-Agent を変えても同じだったので使わない（2026-12-09 に確認）
+- 縮小に失敗したとき・バインディングがないときは、元画像（JPEG は EXIF を除いたもの）をそのまま保存する。元画像を取得できなかったときだけ、次回に再試行する
 - Workers 上で画像処理ライブラリを使ってデコード・リサイズしてはいけない。無料枠の CPU 時間を超えるため
 - KV の値の上限（25MB）を超える画像は保存しない
 

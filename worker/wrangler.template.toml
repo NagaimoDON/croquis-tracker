@@ -27,4 +27,8 @@ database_id = "{{D1_ID}}"
 binding = "IMAGES"
 id = "{{KV_ID}}"
 
+# 画像の縮小・WebP 変換（Cloudflare Images。無料枠は月5,000件、超えると縮小せず元画像を保存）
+[images]
+binding = "RESIZE"
+
 # DISCORD_TOKEN は secret（deploy.mjs が登録する）

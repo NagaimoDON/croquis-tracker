@@ -112,6 +112,24 @@
 - 確認したこと：テスト44件成功。`deploy.mjs` を作者のアカウントで実行し、既存の D1・KV を見つけて使い回すこと、生成した設定が以前と一致することを確認した。Variables（`CHANNEL_ID`・`CLOUDFLARE_ACCOUNT_ID`）は作者のリポジトリに登録済み
 - **未確認**：D1・KV を新しく作る流れ（新しいアカウントがないため）と、Actions でのデプロイの全体（作者のリポジトリに Cloudflare の API トークンがないため）。作者のリポジトリは、今は従来どおり `main` の `/docs` から Pages を公開している
 
+### 追加：画像の縮小を Cloudflare Images に切り替え（2026-12-09、オーナーの依頼）
+
+- オーナーが Observability で `image fetch failed (proxy): 403 text/html` を確認した（12/8 23:30 と 23:32）
+- 調査：同じ URL（署名なし）を手元と Cloudflare のエッジ（`wrangler dev --remote` の一時プレビュー）から取得して比べた
+  - 手元：media.discordapp.net も cdn.discordapp.com も `404 text/plain`（"This content is no longer available."）
+  - エッジ：media.discordapp.net だけ `403 text/html`（タイトル "Attention Required! | Cloudflare"）。User-Agent を DiscordBot・なし・Mozilla に変えても同じ。cdn.discordapp.com は手元と同じ 404
+  - 結論：Discord のメディアプロキシは Workers からのアクセスを WAF で拒否している。User-Agent では直らず、回避もしない
+- Cloudflare Images の公式ドキュメントで確認したこと：「By default, all users are on the Images Free plan」「5,000 unique transformations each month for free」「You will not be charged for exceeding the limits in the Free plan」（超えると 9422 エラーで失敗するだけ）。入力は 20MB まで。**カード登録が要るかどうかは、ドキュメントには明記がない**
+- 実際に試したこと：カード未登録の作者のアカウントで、一時プレビューから Images バインディングを使い、保存済みの画像を変換した。PNG 2894×2039（675KB）→ WebP 1600×1127（59KB）、JPEG 2039×2894（629KB）→ WebP 1127×1600（80KB）。それぞれ 0.2〜0.4秒
+- 変更内容
+  - メディアプロキシをやめ、元画像を取得 → JPEG なら EXIF を除去 → Images バインディング `RESIZE` で長辺 1600px の WebP にして保存する
+  - 縮小に失敗したとき（無料枠の超過など）や、バインディングがないとき（GIF もそのまま保存）は、元画像を保存する
+  - 失敗したときのログに、ホスト、パラメータ名、署名（ex/is/hm）の有無、server・cf-mitigated・cf-ray、本文の先頭200文字を出すようにした。署名の値とトークンは伏せる
+  - `deploy.mjs`：Images バインディング付きのデプロイに失敗したら、それを外してデプロイし直す（fork した人の API トークンで Images が使えない場合に備えるため。未確認）
+  - テスト：49件すべて成功
+- 本番にデプロイした（version 9a1400e2）。デプロイ後、`/api/data` と cron が正常に動くことを `wrangler tail` で確認した
+- **未確認**：実際の投稿が WebP で保存されること（次に投稿したときに、D1 の images.content_type が `image/webp` になるかを見る）
+
 ## 完了条件
 
 - [x] `npm test` がすべて通る
@@ -138,7 +156,7 @@
 
 ## 残った課題・メモ
 
-- **画像の縮小（メディアプロキシ）が効いていない**：取り込んだ9枚は、どれも元画像（2039×2894 の JPEG・PNG、600〜800KB）のまま保存された。プロキシでの縮小・WebP 変換が失敗し、仕様どおり元画像に切り替わったため。表示と保存には問題なく、KV の 1GB に対して1日1枚でも数年はもつ。原因を調べるため、失敗したときのステータスをログに出すようにした。12/8 の実機の投稿も、元の PNG（2894×2039）のまま保存された。原因は、Cloudflare のダッシュボード（Workers & Pages → croquis-tracker → Logs）で `image fetch failed (proxy)` の行を見ると分かる。Claude はトークンを持たないため、プロキシの URL を直接試すことはできない
+- 画像の縮小が効いていなかった件 → 2026-12-09 に解決（下の「追加：画像の縮小を Cloudflare Images に切り替え」）。それまでに保存した10枚は元画像のまま
 
 - `npm install` 時に `workerd` などのインストールスクリプトが npm の設定で止められている。`wrangler deploy --dry-run` は成功したので、デプロイには影響しない見込み（`wrangler dev` を使う場合は要確認）
 - 作業フォルダの `croquis-tracker.zip`（以前の実装）は `.gitignore` で除外している。不要なら削除してよい（削除は未実施）

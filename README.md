@@ -65,6 +65,7 @@ Variables に次を追加・変更して、**Run workflow** で再デプロイ�
 | Cloudflare のステップで失敗する | API トークンの権限（D1 Edit を足したか）と Account ID |
 | Bot が返信しない | Bot をサーバーに招待したか / チャンネルの権限 / MESSAGE CONTENT INTENT |
 | サイトに「接続できませんでした」 | Pages の Source が GitHub Actions になっているか |
+| 画像が縮小されず元のサイズで保存される | Logs の `image resize failed`。Cloudflare Images の無料枠（月5,000枚）を超えると、翌月まで元画像で保存される |
 
 Worker のログは Cloudflare のダッシュボード（Workers & Pages → croquis-tracker → Logs）で見られます。
 

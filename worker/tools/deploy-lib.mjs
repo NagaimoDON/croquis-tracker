@@ -52,3 +52,8 @@ export function validate(values) {
   if (!/^([0-9]|1[0-9]|2[0-3])$/.test(values.DAY_START_HOUR || "")) errors.push("DAY_START_HOUR は 0〜23 の整数にしてください");
   return errors;
 }
+
+// wrangler.toml から [images] の節を取り除く（その節の直前のコメントも含めて、次の節の手前まで）
+export function withoutImagesBinding(toml) {
+  return toml.replace(/(?:^#[^\n]*\n)*^\[images\]\n(?:^(?!\[|#)[^\n]*\n)*/m, "");
+}

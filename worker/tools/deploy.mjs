@@ -4,6 +4,7 @@
 //   2. wrangler.template.toml から wrangler.toml を作る（ID と設定を埋め込む）
 //   3. schema.sql を適用する（IF NOT EXISTS なので既存のデータは消えない）
 //   4. Worker をデプロイし、workers.dev の URL を得る
+//      （Images バインディングで失敗したら、それを外してデプロイし直す）
 //   5. DISCORD_TOKEN があれば secret として登録する
 //   6. --backfill を付けたときは、チャンネルの過去の画像を取り込む設定をする（最初の1回だけ有効）
 //
@@ -20,7 +21,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { snowflakeAt, renderTemplate, readVars, parseWorkerUrl, extractJson, stripAnsi, validate } from "./deploy-lib.mjs";
+import { snowflakeAt, renderTemplate, readVars, parseWorkerUrl, extractJson, stripAnsi, validate, withoutImagesBinding } from "./deploy-lib.mjs";
 
 const D1_NAME = "croquis";
 const KV_TITLE = "croquis-images";
@@ -102,7 +103,15 @@ console.log("OK");
 
 // ---------- 4. デプロイ ----------
 step("Worker をデプロイ");
-const deployOut = wrangler(["deploy"]);
+let deployOut;
+try {
+  deployOut = wrangler(["deploy"]);
+} catch (e) {
+  // 画像の縮小（Cloudflare Images）が使えないアカウントやトークンでも動くように、縮小なしでもう一度試す
+  console.warn("::warning::Images バインディング付きでのデプロイに失敗したので、画像の縮小なし（元画像を保存）でデプロイし直します");
+  writeFileSync(tomlPath, withoutImagesBinding(readFileSync(tomlPath, "utf8")));
+  deployOut = wrangler(["deploy"]);
+}
 const url = parseWorkerUrl(deployOut, WORKER_NAME);
 if (!url) throw new Error("デプロイしましたが workers.dev の URL がわかりません。Cloudflare のダッシュボードで workers.dev のサブドメインを確認してください");
 

@@ -224,7 +224,7 @@ export async function finalizePending(env) {
     const atts = imageAttachments(msg);
     if (atts.length === 0) { await discardMisfire(env, p); continue; } // 編集で画像が消された
 
-    // 画像取得(最大2回/枚)と返信の書き換え(2回)に足りなければ次回へ
+    // 画像の取得と縮小(2回/枚)と返信の書き換え(2回)に足りなければ次回へ
     if (env.budget && env.budget.left < atts.length * 2 + 2) break;
 
     // まず全画像を取得する。1枚でも取得に失敗したら pending のまま次回再試行
@@ -296,41 +296,81 @@ export function doneText(key) {
 
 // ---------- 画像 ----------
 
-// Discordのメディアプロキシで縮小・WebP変換してから取得。失敗したら元画像（JPEGはEXIFを除去）。
+// 元画像を取得し（JPEG は EXIF を除去）、Cloudflare Images のバインディング（env.RESIZE）で
+// 長辺 1600px の WebP に縮小する。縮小できなければ元画像のまま保存する。
+// Discord のメディアプロキシ（media.discordapp.net）は Workers からのアクセスを 403 で拒否するため使わない。
 // 戻り値: {body,type,w,h} / "too_large"（KVに入らない）/ null（取得失敗。再試行する）
 export async function downloadImage(a, env = {}) {
-  const candidates = [];
-  if (a.proxy_url && a.width && a.height) {
-    const s = Math.min(1, MAX_SIDE / Math.max(a.width, a.height));
-    const w = Math.max(1, Math.round(a.width * s));
-    const h = Math.max(1, Math.round(a.height * s));
-    const u = new URL(a.proxy_url);
-    u.searchParams.set("format", "webp");
-    u.searchParams.set("width", String(w));
-    u.searchParams.set("height", String(h));
-    candidates.push({ url: u.toString(), w, h, original: false });
-  }
-  candidates.push({ url: a.url, w: a.width, h: a.height, original: true });
-
-  let tooLarge = false;
-  for (const c of candidates) {
-    try {
-      spend(env);
-      const res = await fetch(c.url, { headers: { "User-Agent": USER_AGENT } });
-      const type = (res.headers.get("content-type") || "").split(";")[0].trim();
-      if (!res.ok || !type.startsWith("image/")) {
-        console.warn(`image fetch failed (${c.original ? "original" : "proxy"}): ${res.status} ${type}`);
-        continue;
-      }
-      let body = new Uint8Array(await res.arrayBuffer());
-      if (c.original && (type === "image/jpeg" || type === "image/jpg")) body = stripExif(body);
-      if (body.byteLength > KV_MAX_BYTES) { tooLarge = true; continue; }
-      return { body, type, w: c.w, h: c.h };
-    } catch (e) {
-      console.error("download error", e.message);
+  let body, type;
+  try {
+    spend(env);
+    const res = await fetch(a.url, { headers: { "User-Agent": USER_AGENT } });
+    type = (res.headers.get("content-type") || "").split(";")[0].trim();
+    if (!res.ok || !type.startsWith("image/")) {
+      console.warn(`image fetch failed (original): ${res.status} ${type} ${await describeFailure(a.url, res)}`);
+      return null;
     }
+    body = new Uint8Array(await res.arrayBuffer());
+  } catch (e) {
+    console.error("download error", e.message);
+    return null;
   }
-  return tooLarge ? "too_large" : null;
+  if (type === "image/jpeg" || type === "image/jpg") body = stripExif(body);
+
+  const resized = await resizeImage(body, a, env);
+  if (resized) return resized;
+  if (body.byteLength > KV_MAX_BYTES) return "too_large";
+  return { body, type, w: a.width, h: a.height };
+}
+
+const RESIZE_INPUT_MAX = 20 * 1024 * 1024; // Images バインディングの入力の上限
+const RESIZABLE = /^image\/(jpeg|jpg|png|webp)$/; // GIF（アニメーション）などはそのまま保存する
+
+// 縮小して WebP にする。バインディングがない・失敗した（無料枠の超過を含む）ときは null
+export async function resizeImage(body, a, env) {
+  if (!env.RESIZE) return null;
+  if (body.byteLength > RESIZE_INPUT_MAX) return null;
+  try {
+    const src = () => new Blob([body]).stream();
+    const info = await env.RESIZE.info(src()); // .info() は課金されない
+    if (!RESIZABLE.test(info.format || "")) return null;
+    const s = Math.min(1, MAX_SIDE / Math.max(info.width, info.height));
+    const w = Math.max(1, Math.round(info.width * s));
+    const h = Math.max(1, Math.round(info.height * s));
+    spend(env);
+    const result = await env.RESIZE.input(src())
+      .transform({ width: w, height: h, fit: "scale-down" })
+      .output({ format: "image/webp", quality: 85 });
+    const out = new Uint8Array(await result.response().arrayBuffer());
+    if (!out.byteLength || out.byteLength > KV_MAX_BYTES) return null;
+    return { body: out, type: "image/webp", w, h };
+  } catch (e) {
+    console.warn(`image resize failed: ${e.message}`);
+    return null;
+  }
+}
+
+// 画像取得の失敗をログ用に説明する。署名（ex/is/hm）の値やトークンは出さない
+const SIGNED_PARAMS = ["ex", "is", "hm"];
+export async function describeFailure(url, res) {
+  let where = "";
+  try {
+    const u = new URL(url);
+    const params = [...u.searchParams.keys()].join(",");
+    const signed = SIGNED_PARAMS.map((k) => `${k}=${u.searchParams.has(k) ? "yes" : "no"}`).join(" ");
+    where = `host=${u.host} params=[${params}] ${signed}`;
+  } catch { where = "host=?"; }
+  const h = (k) => res.headers.get(k) || "-";
+  let text = "";
+  try { text = (await res.text()).slice(0, 2000); } catch { /* 本文なし */ }
+  text = redactSecrets(text).replace(/\s+/g, " ").trim().slice(0, 200);
+  return `${where} server=${h("server")} cf-mitigated=${h("cf-mitigated")} cf-ray=${h("cf-ray")} body="${text}"`;
+}
+
+export function redactSecrets(text) {
+  return String(text)
+    .replace(/([?&](?:ex|is|hm)=)[^&"'\s]+/gi, "$1***")
+    .replace(/Bot\s+[A-Za-z0-9._-]{20,}/g, "Bot ***");
 }
 
 // JPEGからAPP1セグメント(EXIF/XMP)を取り除く。JPEGでなければそのまま返す。
