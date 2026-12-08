@@ -9,6 +9,8 @@ const MAX_SIDE = 1600; // 保存時の長辺(px)
 const KV_MAX_BYTES = 25 * 1024 * 1024; // KVの値の上限
 const KEY_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"; // 紛らわしい文字(i,l,o,0,1)を除外
 const MAX_PAGES = 5;
+// 過去分の取り込み（バックフィル）で1回の起動に登録する最大件数（Discordの送信レート制限に配慮）
+const BACKFILL_PER_RUN = 3;
 // 無料プランは1回の起動で外部へのサブリクエストが50件まで。余裕を残して45件で打ち切り、残りは次回に回す
 const SUBREQUEST_BUDGET = 45;
 
@@ -46,6 +48,11 @@ export async function runScheduled(baseEnv, budget = SUBREQUEST_BUDGET) {
     await finalizePending(env);
   } catch (e) {
     console.error("finalize error:", e.message);
+  }
+  try {
+    await backfillOld(env);
+  } catch (e) {
+    console.error("backfill error:", e.message);
   }
 }
 
@@ -129,9 +136,45 @@ export async function pollNewMessages(env) {
   }
 }
 
-async function registerMessage(env, m) {
-  if (m.author?.bot) return;
-  if (imageAttachments(m).length === 0) return;
+// 過去分の取り込み（オーナーが meta.backfill_before にメッセージIDを入れたときだけ動く）
+// そのIDより前のメッセージを新しい順にさかのぼり、画像投稿を投稿日の日付で登録する。
+// 登録後は通常と同じく finalizePending が画像を保存して返信を「公開しました」に書き換える。
+// 最後までさかのぼったら backfill_before を "done" にする。
+export async function backfillOld(env) {
+  const before = await getMeta(env, "backfill_before");
+  if (!before || before === "done") return;
+  if (env.budget && env.budget.left < 2) return; // 次回へ
+
+  const res = await discord(env, "GET", `/channels/${env.CHANNEL_ID}/messages?before=${before}&limit=50`);
+  if (!res.ok) throw new Error(`backfill fetch failed: ${res.status} ${await res.text()}`);
+  const msgs = (await res.json()).sort((a, b) => cmpId(b.id, a.id)); // 新しい順
+  if (msgs.length === 0) {
+    await setMeta(env, "backfill_before", "done");
+    console.log("backfill finished");
+    return;
+  }
+
+  let n = 0;
+  for (const m of msgs) {
+    if (cmpId(m.id, before) >= 0) continue;
+    if (isTarget(m)) {
+      if (n >= BACKFILL_PER_RUN) return; // 続きは次回
+      if (env.budget && env.budget.left < 1) return;
+      const r = await registerMessage(env, m, { backfill: true });
+      if (r === "failed") return; // 返信に失敗 → 位置を進めずに次回再試行
+      if (r === "replied") n++;
+    }
+    await setMeta(env, "backfill_before", m.id);
+  }
+}
+
+function isTarget(m) {
+  return !m.author?.bot && imageAttachments(m).length > 0;
+}
+
+// 戻り値: "skipped"（対象外・登録済み）/ "replied" / "failed"（返信に失敗）
+async function registerMessage(env, m, { backfill = false } = {}) {
+  if (!isTarget(m)) return "skipped";
   ensureBudget(env, 1); // 返信できないなら登録もしない（last_id を進めずに次回へ）
 
   const postedAt = Date.parse(m.timestamp);
@@ -141,20 +184,26 @@ async function registerMessage(env, m) {
   const r = await env.DB.prepare(
     "INSERT OR IGNORE INTO posts (message_id, posted_at, day, status, key_hash) VALUES (?, ?, ?, 'pending', ?)"
   ).bind(m.id, postedAt, dayOf(postedAt, startHour(env)), hash).run();
-  if (!r.meta.changes) return; // 登録済み → 二重に返信しない
+  if (!r.meta.changes) return "skipped"; // 登録済み → 二重に返信しない
 
   const publishAt = Math.ceil((postedAt + graceMs(env)) / 1000);
   const res = await discord(env, "POST", `/channels/${env.CHANNEL_ID}/messages`, {
-    content: pendingText(key, publishAt),
+    content: backfill ? backfillText(key, dayOf(postedAt, startHour(env))) : pendingText(key, publishAt),
     message_reference: { message_id: m.id, fail_if_not_exists: false },
     allowed_mentions: { parse: [], replied_user: false },
   });
   if (res.ok) {
     const reply = await res.json();
     await env.DB.prepare("UPDATE posts SET reply_id = ? WHERE message_id = ?").bind(reply.id, m.id).run();
-  } else {
-    console.error("reply failed", res.status, await res.text());
+    return "replied";
   }
+  console.error("reply failed", res.status, await res.text());
+  if (backfill) {
+    // 過去分は急がないので、削除キーを伝えられなかった登録は取り消して次回やり直す
+    await env.DB.prepare("DELETE FROM posts WHERE message_id = ?").bind(m.id).run();
+    return "failed";
+  }
+  return "replied";
 }
 
 export async function finalizePending(env) {
@@ -234,6 +283,10 @@ export function extractKey(text) {
 export function pendingText(key, publishAtSec) {
   return `🟡 受け付けました。<t:${publishAtSec}:R>に公開されます（それまでに元の投稿を消すと取り消せます）。\n削除キー: \`${key}\``;
 }
+export function backfillText(key, day) {
+  return `⏳ 過去の投稿（${day} の分）として登録しました。まもなく公開されます。
+削除キー: \`${key}\``;
+}
 export function doneText(key) {
   return `🟢 公開しました。\n削除キー: \`${key}\``;
 }
@@ -262,7 +315,10 @@ export async function downloadImage(a, env = {}) {
       spend(env);
       const res = await fetch(c.url, { headers: { "User-Agent": USER_AGENT } });
       const type = (res.headers.get("content-type") || "").split(";")[0].trim();
-      if (!res.ok || !type.startsWith("image/")) continue;
+      if (!res.ok || !type.startsWith("image/")) {
+        console.warn(`image fetch failed (${c.original ? "original" : "proxy"}): ${res.status} ${type}`);
+        continue;
+      }
       let body = new Uint8Array(await res.arrayBuffer());
       if (c.original && (type === "image/jpeg" || type === "image/jpg")) body = stripExif(body);
       if (body.byteLength > KV_MAX_BYTES) { tooLarge = true; continue; }

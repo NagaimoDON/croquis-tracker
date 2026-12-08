@@ -2,7 +2,7 @@ import { test, describe, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import {
   dayOf, randomKey, sha256, stripExif, extractKey, pendingText, doneText,
-  pollNewMessages, finalizePending, runScheduled, handleFetch, downloadImage,
+  pollNewMessages, finalizePending, runScheduled, handleFetch, downloadImage, backfillOld,
 } from "../src/index.js";
 import { makeEnv, mockFetch, jsonRes, snowflake, imageMsg, insertPost, sampleJpeg } from "./helpers.js";
 
@@ -203,6 +203,112 @@ describe("サブリクエストの上限", () => {
     await runScheduled(env, 4); // 取得1 + 確認1 → 残り2 < 画像2 + 返信2
     assert.equal(env.DB.raw.prepare("SELECT status FROM posts").get().status, "pending");
     assert.ok(!mock.calls.some((c) => c.url.includes("discordapp")), "画像は取りに行かない");
+  });
+});
+
+describe("過去分の取り込み（バックフィル）", () => {
+  const DAY = 86400_000;
+  // 古い順に並んだチャンネルの履歴（10〜19）。画像投稿・Bot・テキストを混ぜる
+  function history(t0) {
+    const list = [];
+    for (let i = 0; i < 10; i++) {
+      const id = String(10 + i), ms = t0 + i * DAY;
+      if (i === 3) list.push({ id, timestamp: new Date(ms).toISOString(), author: { id: "9", bot: true }, attachments: imageMsg(id, ms).attachments });
+      else if (i === 5) list.push({ id, timestamp: new Date(ms).toISOString(), author: { id: "1" }, attachments: [] });
+      else list.push(imageMsg(id, ms));
+    }
+    return list;
+  }
+  function channel(list, opts = {}) {
+    let replyN = 0;
+    return mockFetch((m, url) => {
+      if (m === "GET" && url.includes("before=")) {
+        const before = BigInt(new URL(url).searchParams.get("before"));
+        return jsonRes(list.filter((x) => BigInt(x.id) < before).reverse().slice(0, 50)); // Discordは新しい順
+      }
+      if (m === "POST") return opts.failPost ? jsonRes({ message: "rate" }, 429) : jsonRes({ id: "r" + replyN++ });
+    });
+  }
+
+  test("backfill_before がなければ何もしない", async () => {
+    const env = makeEnv();
+    mock = mockFetch(() => jsonRes([]));
+    await backfillOld(env);
+    assert.equal(mock.calls.length, 0);
+  });
+
+  test("指定IDより前の画像投稿を投稿日の日付で登録し、1回3件ずつさかのぼる", async () => {
+    const env = makeEnv();
+    const t0 = JST("2026-11-01T02:00:00"); // 4時前 → 前日扱い
+    const list = history(t0);
+    await env.DB.prepare("INSERT INTO meta (k,v) VALUES ('backfill_before', '19')").run();
+    mock = channel(list);
+
+    await backfillOld(env);
+    let rows = env.DB.raw.prepare("SELECT message_id, day, status FROM posts ORDER BY message_id").all();
+    assert.deepEqual(rows.map((r) => r.message_id), ["16", "17", "18"], "新しい方から3件、19自身は含まない");
+    assert.equal(rows.find((r) => r.message_id === "18").day, "2026-11-08");
+    assert.ok(rows.every((r) => r.status === "pending"));
+    const replies = mock.calls.filter((c) => c.method === "POST");
+    assert.equal(replies.length, 3);
+    assert.match(replies[0].body.content, /過去の投稿（2026-11-08 の分）/);
+    assert.ok(extractKey(replies[0].body.content));
+    assert.deepEqual(replies[0].body.allowed_mentions, { parse: [], replied_user: false });
+
+    // 最後まで繰り返す
+    for (let i = 0; i < 6; i++) await backfillOld(env);
+    rows = env.DB.raw.prepare("SELECT message_id FROM posts ORDER BY message_id").all().map((r) => r.message_id);
+    assert.deepEqual(rows, ["10", "11", "12", "14", "16", "17", "18"], "Botとテキストは除く");
+    assert.equal((await env.DB.prepare("SELECT v FROM meta WHERE k='backfill_before'").first()).v, "done");
+    assert.equal(mock.calls.filter((c) => c.method === "POST").length, 7, "二重返信なし");
+  });
+
+  test("登録済みのメッセージには返信しない", async () => {
+    const env = makeEnv();
+    const list = history(JST("2026-11-01T12:00:00"));
+    await insertPost(env, { message_id: "18", posted_at: 1, status: "done" });
+    await env.DB.prepare("INSERT INTO meta (k,v) VALUES ('backfill_before', '19')").run();
+    mock = channel(list);
+    await backfillOld(env);
+    const replied = mock.calls.filter((c) => c.method === "POST").map((c) => c.body.message_reference.message_id);
+    assert.deepEqual(replied, ["17", "16", "14"]);
+  });
+
+  test("返信に失敗したら登録を取り消し、位置を進めない", async () => {
+    const env = makeEnv();
+    const list = history(JST("2026-11-01T12:00:00"));
+    await env.DB.prepare("INSERT INTO meta (k,v) VALUES ('backfill_before', '19')").run();
+    mock = channel(list, { failPost: true });
+    const orig = console.error; console.error = () => {};
+    try { await backfillOld(env); } finally { console.error = orig; }
+    assert.equal(env.DB.raw.prepare("SELECT COUNT(*) n FROM posts").get().n, 0);
+    assert.equal((await env.DB.prepare("SELECT v FROM meta WHERE k='backfill_before'").first()).v, "19");
+  });
+
+  test("取り込んだ過去分は次の確定処理で公開され、返信が書き換わる", async () => {
+    const env = makeEnv();
+    const t = JST("2026-11-20T21:00:00");
+    const old = imageMsg("40", t);
+    await env.DB.prepare("INSERT INTO meta (k,v) VALUES ('last_id', '100')").run();
+    await env.DB.prepare("INSERT INTO meta (k,v) VALUES ('backfill_before', '41')").run();
+    let replyContent = null;
+    mock = mockFetch((m, url, body) => {
+      if (url.includes("after=")) return jsonRes([]);
+      if (url.includes("before=")) return jsonRes(BigInt(new URL(url).searchParams.get("before")) > 40n ? [old] : []);
+      if (m === "POST") { replyContent = body.content; return jsonRes({ id: "r40" }); }
+      if (m === "GET" && url.endsWith("/messages/40")) return jsonRes(old);
+      if (m === "GET" && url.endsWith("/messages/r40")) return jsonRes({ id: "r40", content: replyContent });
+      if (url.startsWith("https://media.discordapp.net/")) return new Response(new Uint8Array([1]), { headers: { "Content-Type": "image/webp" } });
+      if (m === "PATCH") return jsonRes({ id: "r40" });
+    });
+    await runScheduled(env); // 登録
+    await runScheduled(env); // 公開
+    const p = env.DB.raw.prepare("SELECT day, status FROM posts").get();
+    assert.deepEqual({ ...p }, { day: "2026-11-20", status: "done" });
+    assert.ok(env.IMAGES.map.has("40-0"));
+    const patch = mock.calls.find((c) => c.method === "PATCH");
+    assert.equal(patch.body.content, doneText(extractKey(replyContent)));
+    assert.equal((await env.DB.prepare("SELECT v FROM meta WHERE k='backfill_before'").first()).v, "done");
   });
 });
 

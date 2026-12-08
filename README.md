@@ -112,6 +112,21 @@ npx wrangler d1 execute croquis --remote --command "DELETE FROM meta WHERE k='la
 
 Bot のトークンを作り直したときは、`npx wrangler secret put DISCORD_TOKEN` でもう一度登録します。
 
+### 過去の投稿を取り込む（バックフィル）
+
+ふだんは、Worker を動かし始めた時点より前の投稿を取り込みません。過去の画像を、それぞれの投稿日の日付で取り込みたいときは、取り込みを始める位置（この ID より前を取り込む）を D1 に入れます。
+
+```powershell
+# 現在の位置を確認（last_id より前がまだ取り込まれていない）
+npx wrangler d1 execute croquis --remote --command "SELECT * FROM meta"
+# last_id に 1 を足した値を入れると、last_id のメッセージ自身から過去へさかのぼる
+npx wrangler d1 execute croquis --remote --command "INSERT INTO meta (k,v) VALUES ('backfill_before','<ID>') ON CONFLICT(k) DO UPDATE SET v=excluded.v"
+```
+
+- 1分ごとに3件ずつ古い方へさかのぼり、Bot が各投稿に「⏳ 過去の投稿として登録しました」と削除キーを返信する。次の起動で画像が保存され、返信が「🟢 公開しました」に変わる
+- Bot の投稿と画像のない投稿は無視し、すでに登録済みの投稿には返信しない
+- チャンネルの最初までさかのぼると、`backfill_before` が `done` になって止まる
+
 ### ログ・データを見る
 
 ```powershell
