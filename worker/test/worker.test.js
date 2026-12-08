@@ -165,6 +165,47 @@ describe("新着の取り込み", () => {
   });
 });
 
+describe("サブリクエストの上限", () => {
+  test("予算が尽きたら取り込みを止め、続きは次回に処理する", async () => {
+    const env = makeEnv();
+    const t = Date.now();
+    await env.DB.prepare("INSERT INTO meta (k,v) VALUES ('last_id', '1')").run();
+    const msgs = [imageMsg("10", t), imageMsg("11", t), imageMsg("12", t)];
+    let replyN = 0;
+    mock = mockFetch((m, url) => {
+      if (m === "GET" && url.includes("after=")) {
+        const after = BigInt(new URL(url).searchParams.get("after"));
+        return jsonRes(msgs.filter((x) => BigInt(x.id) > after));
+      }
+      if (m === "POST") return jsonRes({ id: "r" + replyN++ });
+    });
+    const orig = console.error; console.error = () => {};
+    try {
+      await runScheduled(env, 3); // 取得1 + 返信2 で尽きる
+    } finally { console.error = orig; }
+    assert.deepEqual(env.DB.raw.prepare("SELECT message_id FROM posts ORDER BY message_id").all().map((r) => r.message_id), ["10", "11"]);
+    assert.equal((await env.DB.prepare("SELECT v FROM meta WHERE k='last_id'").first()).v, "11");
+    assert.ok(env.DB.raw.prepare("SELECT reply_id FROM posts").all().every((r) => r.reply_id), "登録したものには返信済み");
+
+    await runScheduled(env, 45);
+    assert.equal(env.DB.raw.prepare("SELECT COUNT(*) n FROM posts").get().n, 3);
+    assert.equal(mock.calls.filter((c) => c.method === "POST").length, 3, "二重返信なし");
+  });
+
+  test("確定処理は予算が足りなければ pending のまま次回に回す", async () => {
+    const env = makeEnv();
+    await env.DB.prepare("INSERT INTO meta (k,v) VALUES ('last_id', '1')").run();
+    await insertPost(env, { message_id: "50", posted_at: Date.now() - 6 * 60_000, reply_id: "r50" });
+    mock = mockFetch((m, url) => {
+      if (url.includes("after=")) return jsonRes([]);
+      if (m === "GET" && url.endsWith("/messages/50")) return jsonRes(imageMsg("50", 0));
+    });
+    await runScheduled(env, 4); // 取得1 + 確認1 → 残り2 < 画像2 + 返信2
+    assert.equal(env.DB.raw.prepare("SELECT status FROM posts").get().status, "pending");
+    assert.ok(!mock.calls.some((c) => c.url.includes("discordapp")), "画像は取りに行かない");
+  });
+});
+
 // ---------------------------------------------------------------- 確定処理
 describe("猶予後の確定処理", () => {
   const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4]);

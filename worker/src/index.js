@@ -9,6 +9,20 @@ const MAX_SIDE = 1600; // 保存時の長辺(px)
 const KV_MAX_BYTES = 25 * 1024 * 1024; // KVの値の上限
 const KEY_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"; // 紛らわしい文字(i,l,o,0,1)を除外
 const MAX_PAGES = 5;
+// 無料プランは1回の起動で外部へのサブリクエストが50件まで。余裕を残して45件で打ち切り、残りは次回に回す
+const SUBREQUEST_BUDGET = 45;
+
+class BudgetExceeded extends Error {}
+
+// env.budget があれば残りを確認する（なければ制限なし。テスト用）
+function ensureBudget(env, n) {
+  if (env.budget && env.budget.left < n) throw new BudgetExceeded(`subrequest budget exhausted (need ${n}, left ${env.budget.left})`);
+}
+function spend(env) {
+  if (!env.budget) return;
+  ensureBudget(env, 1);
+  env.budget.left--;
+}
 
 export default {
   async scheduled(_event, env, _ctx) {
@@ -21,7 +35,8 @@ export default {
 };
 
 // 取得に失敗しても確定処理は進める（逆も同様）
-export async function runScheduled(env) {
+export async function runScheduled(baseEnv, budget = SUBREQUEST_BUDGET) {
+  const env = { ...baseEnv, budget: { left: budget } };
   try {
     await pollNewMessages(env);
   } catch (e) {
@@ -58,6 +73,7 @@ export function dayOf(ms, startHour = 4) {
 // ---------- Discord ----------
 
 async function discord(env, method, path, body) {
+  spend(env);
   const headers = { Authorization: `Bot ${env.DISCORD_TOKEN}`, "User-Agent": USER_AGENT };
   if (body) headers["Content-Type"] = "application/json";
   return fetch(DISCORD_API + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
@@ -116,6 +132,7 @@ export async function pollNewMessages(env) {
 async function registerMessage(env, m) {
   if (m.author?.bot) return;
   if (imageAttachments(m).length === 0) return;
+  ensureBudget(env, 1); // 返信できないなら登録もしない（last_id を進めずに次回へ）
 
   const postedAt = Date.parse(m.timestamp);
   const key = randomKey();
@@ -146,6 +163,7 @@ export async function finalizePending(env) {
   ).bind(Date.now() - graceMs(env)).all();
 
   for (const p of due.results) {
+    if (env.budget && env.budget.left < 4) break; // 残りは次回
     const res = await discord(env, "GET", `/channels/${env.CHANNEL_ID}/messages/${p.message_id}`);
     if (res.status === 404) { await discardMisfire(env, p); continue; }
     if (!res.ok) { console.error("check failed", p.message_id, res.status); continue; } // 次回再試行
@@ -154,11 +172,14 @@ export async function finalizePending(env) {
     const atts = imageAttachments(msg);
     if (atts.length === 0) { await discardMisfire(env, p); continue; } // 編集で画像が消された
 
+    // 画像取得(最大2回/枚)と返信の書き換え(2回)に足りなければ次回へ
+    if (env.budget && env.budget.left < atts.length * 2 + 2) break;
+
     // まず全画像を取得する。1枚でも取得に失敗したら pending のまま次回再試行
     const fetched = [];
     let failed = false;
     for (const a of atts) {
-      const img = await downloadImage(a);
+      const img = await downloadImage(a, env);
       if (img === null) { failed = true; break; }
       fetched.push(img); // "too_large" は保存しない
     }
@@ -221,7 +242,7 @@ export function doneText(key) {
 
 // Discordのメディアプロキシで縮小・WebP変換してから取得。失敗したら元画像（JPEGはEXIFを除去）。
 // 戻り値: {body,type,w,h} / "too_large"（KVに入らない）/ null（取得失敗。再試行する）
-export async function downloadImage(a) {
+export async function downloadImage(a, env = {}) {
   const candidates = [];
   if (a.proxy_url && a.width && a.height) {
     const s = Math.min(1, MAX_SIDE / Math.max(a.width, a.height));
@@ -238,6 +259,7 @@ export async function downloadImage(a) {
   let tooLarge = false;
   for (const c of candidates) {
     try {
+      spend(env);
       const res = await fetch(c.url, { headers: { "User-Agent": USER_AGENT } });
       const type = (res.headers.get("content-type") || "").split(";")[0].trim();
       if (!res.ok || !type.startsWith("image/")) continue;
