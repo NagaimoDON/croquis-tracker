@@ -55,7 +55,7 @@
    - 1分以内に Bot が「🟡 受け付けました」と削除キーを返信し、サイトの今日のマスが黄色になる
    - 約5〜6分後に返信が「🟢 公開しました」に変わり、マスが緑になって画像が出る
 2. 誤爆テスト（戻ってから）：画像をもう1枚貼り、Bot の返信が来たら5分以内に元の投稿を消す → 数分後に Bot の返信も消え、記録されない
-3. 削除テスト（戻ってから）：テスト用の投稿の削除キーを、サイト下部の「投稿を削除する」に入れて削除する → 記録と画像が消える
+3. 削除テスト（戻ってから）：テスト用の投稿の削除キーを、削除専用ページ <https://nagaimodon.github.io/croquis-tracker/delete/> に入れて削除する → 記録と画像が消える
 
 結果は Claude が `wrangler tail` と D1 のクエリで確認する。
 
@@ -99,7 +99,7 @@
 | デスクトップ（1100px） | [desktop.png](screenshots/desktop.png) | [desktop-dark.png](screenshots/desktop-dark.png) |
 | スマホ（390px） | [mobile.png](screenshots/mobile.png) | [mobile-dark.png](screenshots/mobile-dark.png) |
 
-- 削除フォームを開いた状態：[desktop-delete-open.png](screenshots/desktop-delete-open.png)
+- 削除専用ページ：[delete-desktop.png](screenshots/delete-desktop.png)（削除成功）・[delete-mobile.png](screenshots/delete-mobile.png)（キー違い）・[delete-mobile-dark.png](screenshots/delete-mobile-dark.png)（形式違い）
 - API に接続できないとき：[mobile-error.png](screenshots/mobile-error.png)
 
 確認結果：どの幅でもページ全体の横スクロールはない。ヒートマップの初期位置は右端。コンソールエラーはない。
@@ -131,6 +131,12 @@
 ### 追加：ページを開いたときの表示日を変更（2026-12-08、オーナーの指示）
 
 今日の画像があれば今日、なければ（昨日の記録の有無にかかわらず）昨日を表示するようにした（以前は「画像のある直近の日」）。CLAUDE.md 5章も合わせて直した。Playwright で3パターン（今日やった／今日は待機中で昨日やった／今日も昨日もなし）を確認した。
+
+### 追加：見た目の変更（2026-12-08、オーナーの指示）
+
+- トップページから日付の説明文（「日付は毎朝4:00（JST）に切り替わります。」）を消した
+- 削除フォームをトップページから外し、専用ページ <https://nagaimodon.github.io/croquis-tracker/delete/> にした。トップページからはリンクしない。検索エンジンに載らないよう `noindex` を付けた
+- Playwright で、トップページに削除へのリンクやフォームがないこと、削除ページの成功・キー違い・形式違いの表示、はみ出しとコンソールエラーがないことを確認した
 
 ## 完了条件
 

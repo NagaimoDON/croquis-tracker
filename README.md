@@ -12,7 +12,7 @@ Discord に画像を貼る
 | 場所 | 役割 |
 |---|---|
 | `worker/` | Cloudflare Worker。1分ごとに Discord を確認し、記録（D1）と画像（KV）を保存して API を提供する |
-| `docs/` | GitHub Pages で公開するサイト（`index.html` 1ファイル） |
+| `docs/` | GitHub Pages で公開するサイト（トップは `index.html`、削除専用ページは `delete/index.html`。どちらも1ファイルで完結） |
 | `screenshots/` | Playwright で撮った表示確認用のスクリーンショット |
 
 自前のサーバーや常時起動の Bot は使いません。Cloudflare と GitHub の無料枠だけで動きます。
@@ -26,7 +26,7 @@ Discord に画像を貼る
 - 日付は**毎朝 4:00（JST）**に切り替わる。3:59 までの投稿は前日の分になる
 - 色は3色だけ：やった＝緑 / 5分の待機中＝黄 / やっていない＝灰。1日に何枚投稿しても色は同じ
 - 画像は長辺 1600px の WebP に縮小して保存する（失敗したときは元画像。JPEG は位置情報などの EXIF を取り除く）
-- 投稿ごとに削除キー（`xxxx-xxxx-xxxx`）を発行する。サイトの削除フォームに入れると、その投稿と画像が消える。サーバーにはキーのハッシュだけを保存する
+- 投稿ごとに削除キー（`xxxx-xxxx-xxxx`）を発行する。削除専用ページ（`/delete/`）に入れると、その投稿と画像が消える。サーバーにはキーのハッシュだけを保存する
 - 5分を過ぎてから Discord 側で投稿を消しても、記録は残る（消したいときは削除キーを使う）
 - Worker を最初に動かした時点より前の投稿は取り込まない
 
@@ -85,7 +85,7 @@ npx wrangler deploy
 
 ### 3. GitHub Pages で公開する
 
-1. `docs/index.html` の `const API = "…";` を、手順 2 の Worker の URL に書き換えてコミット・push する
+1. `docs/index.html` と `docs/delete/index.html` の `const API = "…";` を、手順 2 の Worker の URL に書き換えてコミット・push する
 2. GitHub のリポジトリの **Settings → Pages** で、Source を **Deploy from a branch**、Branch を `main`、フォルダを `/docs` にして Save
 3. 数分後に `https://<ユーザー名>.github.io/<リポジトリ名>/` で公開される
 4. `wrangler.toml` の `ALLOWED_ORIGIN` を `"https://<ユーザー名>.github.io"` に変えて `npx wrangler deploy` し直す（ほかのサイトから API を使われにくくなる）
@@ -141,7 +141,8 @@ Cloudflare のダッシュボード（Workers & Pages → croquis-tracker）で�
 ### 投稿を消す
 
 - **5分以内**：Discord で元の投稿を消す → 次の確認で Bot の返信も消え、記録されません
-- **公開後**：サイト下部の「投稿を削除する」を開き、削除キーを入れて削除します。削除キーは Bot の返信に書いてあります
+- **公開後**：削除専用ページ <https://nagaimodon.github.io/croquis-tracker/delete/> を開き、削除キーを入れて削除します。削除キーは Bot の返信に書いてあります
+  - トップページからはリンクしていません。URL をブックマークしておいてください
 - 画像はブラウザに最大1日キャッシュされるため、削除直後は画像の URL を直接開くと見えることがあります（サイトの一覧からはすぐ消えます）
 
 ### 開発者向け

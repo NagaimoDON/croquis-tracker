@@ -79,15 +79,50 @@ for (const c of cases) {
     };
   });
   await page.screenshot({ path: `${outDir}${c.name}.png`, fullPage: true });
-  // 削除フォームを開いた状態も撮る（デスクトップのみ）
-  if (c.name === "desktop") {
-    await page.click("details summary");
-    await page.screenshot({ path: `${outDir}desktop-delete-open.png`, fullPage: true });
-  }
+  // トップページに削除ページへのリンクや削除フォームがないこと
+  info.deleteLinkOnTop = await page.evaluate(() => !!document.querySelector('a[href*="delete"], form'));
   results.push({ case: c.name, ...info, consoleErrors: errors.filter((e) => !(c.fail && /Failed to load resource|ERR_CONNECTION_REFUSED/.test(e))) });
   await ctx.close();
 }
+// 削除ページ（docs/delete/index.html）
+const delHtml = readFileSync(root + "docs/delete/index.html", "utf8").replace(/const API = ".*?";/, 'const API = "https://api.example";');
+const delResults = [];
+for (const c of [
+  { name: "delete-desktop", width: 1100, height: 700, scheme: "light", key: "abcd-efgh-jkmn", status: 200 },
+  { name: "delete-mobile", width: 390, height: 700, scheme: "light", key: "zzzz-zzzz-zzzz", status: 404 },
+  { name: "delete-mobile-dark", width: 390, height: 700, scheme: "dark", key: "abc", status: 0 },
+]) {
+  const ctx = await browser.newContext({ viewport: { width: c.width, height: c.height }, colorScheme: c.scheme, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("console", (m) => { if (m.type() === "error" && !/status of 404/.test(m.text())) errors.push(m.text()); });
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("dialog", (d) => d.accept());
+  let sent = null;
+  await page.route("https://site.example/delete/", (r) => r.fulfill({ contentType: "text/html; charset=utf-8", body: delHtml }));
+  await page.route("**/api/delete", (r) => {
+    sent = JSON.parse(r.request().postData());
+    return r.fulfill({ status: c.status, contentType: "application/json", body: c.status === 200 ? '{"deleted":"1","images":2}' : '{"error":"invalid_key"}' });
+  });
+  await page.goto("https://site.example/delete/");
+  await page.fill("#delKey", c.key);
+  await page.click("#delBtn");
+  await page.waitForFunction(() => { const t = document.getElementById("delMsg").textContent; return t && t !== "削除中…"; });
+  delResults.push({
+    case: c.name,
+    msg: await page.textContent("#delMsg"),
+    sent,
+    docOverflow: await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+    noindex: await page.evaluate(() => document.querySelector('meta[name="robots"]')?.content),
+    consoleErrors: errors,
+  });
+  await page.screenshot({ path: `${outDir}${c.name}.png`, fullPage: true });
+  await ctx.close();
+}
 await browser.close();
-console.log(JSON.stringify(results, null, 2));
-const bad = results.filter((r) => r.docOverflow > 0 || r.consoleErrors.length || !r.heatAtRight);
+console.log(JSON.stringify([...results, ...delResults], null, 2));
+const bad = [
+  ...results.filter((r) => r.docOverflow > 0 || r.consoleErrors.length || !r.heatAtRight || r.deleteLinkOnTop),
+  ...delResults.filter((r) => r.docOverflow > 0 || r.consoleErrors.length),
+];
 process.exit(bad.length ? 1 : 0);

@@ -28,7 +28,7 @@
       --pending: #d9a520;
       --done: #3fb267;
       --accent: #3fb267;
-    --select: #6ea2ff;
+      --select: #6ea2ff;
     }
   }
   * { box-sizing: border-box; }
@@ -79,12 +79,6 @@
   .gallery img { width: 100%; height: 100%; object-fit: contain; display: block; background: #fff; }
   .empty { color: var(--muted); font-size: .9rem; padding: 24px 0; }
 
-  footer { margin-top: 56px; border-top: 1px solid var(--line); padding-top: 16px; font-size: .85rem; color: var(--muted); }
-  details summary { cursor: pointer; }
-  .del { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
-  .del input { flex: 1; min-width: 180px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--fg); font-family: ui-monospace, monospace; }
-  .del button { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }
-  .del-msg { margin-top: 6px; min-height: 1.4em; }
   .error { color: #c0392b; }
   .banner { margin: 16px 0 0; padding: 10px 14px; border-radius: 8px; border: 1px solid #e0a39b; background: #fdf0ee; color: #8e2a1d; font-size: .9rem; }
   @media (prefers-color-scheme: dark) { .banner { background: #3a1f1b; border-color: #6e3329; color: #f3c3ba; } }
@@ -130,17 +124,6 @@
     <div class="gallery" id="gallery"></div>
   </section>
 
-  <footer>
-    <p>日付は毎朝4:00（JST）に切り替わります。</p>
-    <details>
-      <summary>投稿を削除する</summary>
-      <form class="del" id="delForm">
-        <input id="delKey" placeholder="削除キー（例: abcd-efgh-jkmn）" autocomplete="off" required>
-        <button type="submit">削除</button>
-      </form>
-      <div class="del-msg" id="delMsg"></div>
-    </details>
-  </footer>
 </main>
 
 <script>
@@ -288,33 +271,6 @@ async function load() {
     $("banner").hidden = false;
   }
 }
-
-$("delForm").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const key = $("delKey").value.trim();
-  if (!key || !confirm("この削除キーの投稿を削除します。よろしいですか？")) return;
-  const msg = $("delMsg");
-  msg.className = "del-msg";
-  msg.textContent = "削除中…";
-  try {
-    const res = await fetch(`${API}/api/delete`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key }),
-    });
-    if (res.status === 404) throw new Error("削除キーが見つかりません");
-    if (!res.ok) throw new Error("削除に失敗しました");
-    const r = await res.json();
-    msg.textContent = `削除しました（画像${r.images}枚）`;
-    $("delKey").value = "";
-    selected = null;
-    state = null;
-    load();
-  } catch (e) {
-    msg.className = "del-msg error";
-    msg.textContent = e.message;
-  }
-});
 
 load();
 setInterval(load, 60_000);
