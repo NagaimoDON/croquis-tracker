@@ -110,7 +110,9 @@
 - Workers Logs（`[observability]`）を有効にし、ダッシュボードでログを見られるようにした
 - README は fork して使う人向けに短く書き直した
 - 確認したこと：テスト44件成功。`deploy.mjs` を作者のアカウントで実行し、既存の D1・KV を見つけて使い回すこと、生成した設定が以前と一致することを確認した。Variables（`CHANNEL_ID`・`CLOUDFLARE_ACCOUNT_ID`）は作者のリポジトリに登録済み
-- **未確認**：D1・KV を新しく作る流れ（新しいアカウントがないため）と、Actions でのデプロイの全体（作者のリポジトリに Cloudflare の API トークンがないため）。作者のリポジトリは、今は従来どおり `main` の `/docs` から Pages を公開している
+- **未確認**：D1・KV を新しく作る流れ（新しいアカウントがないため）
+- 2026-12-09：オーナーが Secret `CLOUDFLARE_API_TOKEN`（テンプレート Edit Cloudflare Workers ＋ D1 Edit）を登録し、Pages の公開方法を GitHub Actions に切り替えて Run workflow を実行した → **check・テスト・Cloudflare へのデプロイ・サイトの公開まですべて成功**。既存の D1・KV を使い回し、Images バインディング（`RESIZE`）もこのトークンでそのまま付いた（縮小なしへのフォールバックは起きなかった）。公開サイトの `config.js` が Worker の URL に書き換わり、トップ・削除ページともエラーなし、cron も正常。`DISCORD_TOKEN` は登録せず、Worker に登録済みのものを使っている
+- これ以降は `main` に push するたびに、Worker とサイトの両方が Actions で自動デプロイされる
 
 ### 追加：画像の縮小を Cloudflare Images に切り替え（2026-12-09、オーナーの依頼）
 

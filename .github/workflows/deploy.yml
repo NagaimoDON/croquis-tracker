@@ -76,7 +76,7 @@ jobs:
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
         run: |
           if [ -z "$DISCORD_TOKEN" ]; then
-            echo "::warning::Secret DISCORD_TOKEN が未設定です。Bot が動きません。"
+            echo "::warning::Secret DISCORD_TOKEN が未設定なので、Bot の接続とトークンの登録を飛ばします（Worker に登録済みならそのまま動きます。初回は登録が必要です）"
           else
             node tools/connect-once.mjs
           fi
