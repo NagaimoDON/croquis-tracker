@@ -84,6 +84,37 @@ for (const c of cases) {
   await page.screenshot({ path: `${outDir}${c.name}.png`, fullPage: true });
   // トップページに削除ページへのリンクや削除フォームがないこと
   info.deleteLinkOnTop = await page.evaluate(() => !!document.querySelector('a[href*="delete"], form'));
+  // 画像をクリックするとページ内でプレビューが開き、矢印キーで切り替わり、Esc で閉じること
+  if (!c.fail) {
+    // 画像が2枚以上ある日を選ぶ
+    const doneCount = await page.locator(".cell.done").count();
+    for (let i = doneCount - 1; i >= 0; i--) { // クリックで描き直されるので、毎回探し直す
+      await page.locator(".cell.done").nth(i).click();
+      if ((await page.$$(".gallery a")).length >= 2) break;
+    }
+    const urlBefore = page.url();
+    await page.click(".gallery a");
+    await page.waitForTimeout(200);
+    const v = await page.evaluate(() => ({
+      open: document.getElementById("viewer").open,
+      src: document.getElementById("viewerImg").src.split("/").pop(),
+      cap: document.getElementById("viewerCap").textContent,
+      nextShown: !document.getElementById("viewerNext").hidden,
+    }));
+    await page.screenshot({ path: `${outDir}${c.name}-viewer.png` });
+    await page.keyboard.press("ArrowRight");
+    const srcAfterRight = await page.evaluate(() => document.getElementById("viewerImg").src.split("/").pop());
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(100);
+    info.viewer = {
+      ...v, srcAfterRight, stayedOnPage: page.url() === urlBefore,
+      closedByEsc: await page.evaluate(() => !document.getElementById("viewer").open && !document.documentElement.classList.contains("viewer-open")),
+    };
+    // 背景クリックでも閉じる
+    await page.click(".gallery a");
+    await page.mouse.click(5, c.height / 2);
+    info.viewer.closedByBackdrop = await page.evaluate(() => !document.getElementById("viewer").open);
+  }
   results.push({ case: c.name, ...info, consoleErrors: errors.filter((e) => !(c.fail && /Failed to load resource|ERR_CONNECTION_REFUSED/.test(e))) });
   await ctx.close();
 }

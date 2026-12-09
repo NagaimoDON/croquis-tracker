@@ -79,6 +79,27 @@
   .gallery img { width: 100%; height: 100%; object-fit: contain; display: block; background: #fff; }
   .empty { color: var(--muted); font-size: .9rem; padding: 24px 0; }
 
+  /* 画像のプレビュー（ページ内で拡大表示） */
+  .gallery a { cursor: zoom-in; }
+  .viewer { border: 0; padding: 0; margin: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; background: transparent; color: #fff; overflow: hidden; }
+  .viewer::backdrop { background: rgba(10, 10, 9, .9); }
+  .viewer[open] { display: flex; align-items: center; justify-content: center; }
+  .viewer figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 100%; max-height: 100%; padding: 48px 56px 16px; box-sizing: border-box; }
+  .viewer img { max-width: 100%; max-height: calc(100vh - 96px); object-fit: contain; background: #fff; border-radius: 4px; display: block; }
+  .viewer figcaption { font-size: .8rem; color: #cfcdc7; }
+  .viewer button { position: absolute; border: 0; background: rgba(255, 255, 255, .12); color: #fff; border-radius: 999px; width: 44px; height: 44px; font-size: 1.4rem; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .viewer button:hover, .viewer button:focus-visible { background: rgba(255, 255, 255, .25); }
+  .viewer .v-close { top: 10px; right: 10px; }
+  .viewer .v-prev { left: 8px; top: 50%; transform: translateY(-50%); }
+  .viewer .v-next { right: 8px; top: 50%; transform: translateY(-50%); }
+  .viewer button[hidden] { display: none; }
+  html.viewer-open { overflow: hidden; }
+  @media (max-width: 520px) {
+    .viewer figure { padding: 56px 8px 16px; }
+    .viewer .v-prev, .viewer .v-next { top: auto; bottom: 12px; transform: none; }
+    .viewer img { max-height: calc(100vh - 140px); }
+  }
+
   .error { color: #c0392b; }
   .banner { margin: 16px 0 0; padding: 10px 14px; border-radius: 8px; border: 1px solid #e0a39b; background: #fdf0ee; color: #8e2a1d; font-size: .9rem; }
   @media (prefers-color-scheme: dark) { .banner { background: #3a1f1b; border-color: #6e3329; color: #f3c3ba; } }
@@ -125,6 +146,16 @@
   </section>
 
 </main>
+
+<dialog class="viewer" id="viewer" aria-label="画像のプレビュー">
+  <figure>
+    <img id="viewerImg" alt="">
+    <figcaption id="viewerCap"></figcaption>
+  </figure>
+  <button type="button" class="v-prev" id="viewerPrev" aria-label="前の画像">‹</button>
+  <button type="button" class="v-next" id="viewerNext" aria-label="次の画像">›</button>
+  <button type="button" class="v-close" id="viewerClose" aria-label="閉じる">×</button>
+</dialog>
 
 <script src="config.js"></script>
 <script>
@@ -230,8 +261,14 @@ function render() {
     for (const img of entry.images) {
       const a = document.createElement("a");
       a.href = img.src;
-      a.target = "_blank";
+      a.target = "_blank"; // 新しいタブで開く操作（中クリックなど）はそのまま使える
       a.rel = "noopener";
+      const index = entry.images.indexOf(img);
+      a.addEventListener("click", (ev) => {
+        if (ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+        ev.preventDefault();
+        openViewer(entry.images, index, fmtDay(sel));
+      });
       if (img.w && img.h) { a.classList.add("has-ratio"); a.style.aspectRatio = `${img.w} / ${img.h}`; }
       const el = document.createElement("img");
       el.src = img.src;
@@ -271,6 +308,47 @@ async function load() {
     $("banner").hidden = false;
   }
 }
+
+// ---------- 画像のプレビュー ----------
+const viewer = $("viewer");
+let vList = [], vIndex = 0, vTitle = "";
+function showViewerImage() {
+  const img = vList[vIndex];
+  $("viewerImg").src = img.src;
+  $("viewerImg").alt = `${vTitle}のクロッキー（${vIndex + 1}枚目）`;
+  $("viewerCap").textContent = vList.length > 1 ? `${vTitle}　${vIndex + 1} / ${vList.length}` : vTitle;
+  $("viewerPrev").hidden = $("viewerNext").hidden = vList.length < 2;
+}
+function openViewer(list, index, title) {
+  vList = list; vIndex = index; vTitle = title;
+  showViewerImage();
+  document.documentElement.classList.add("viewer-open");
+  if (!viewer.open) viewer.showModal();
+}
+function stepViewer(d) {
+  if (vList.length < 2) return;
+  vIndex = (vIndex + d + vList.length) % vList.length;
+  showViewerImage();
+}
+viewer.addEventListener("close", () => { document.documentElement.classList.remove("viewer-open"); $("viewerImg").removeAttribute("src"); });
+$("viewerClose").addEventListener("click", () => viewer.close());
+$("viewerPrev").addEventListener("click", () => stepViewer(-1));
+$("viewerNext").addEventListener("click", () => stepViewer(1));
+// 画像とボタン以外（背景）をクリックしたら閉じる
+viewer.addEventListener("click", (ev) => { if (ev.target === viewer || ev.target.tagName === "FIGURE") viewer.close(); });
+viewer.addEventListener("keydown", (ev) => {
+  if (ev.key === "ArrowLeft") stepViewer(-1);
+  if (ev.key === "ArrowRight") stepViewer(1);
+});
+// スマホ: 左右にスワイプで切り替え
+let touchX = null;
+viewer.addEventListener("touchstart", (ev) => { touchX = ev.touches[0].clientX; }, { passive: true });
+viewer.addEventListener("touchend", (ev) => {
+  if (touchX === null) return;
+  const dx = ev.changedTouches[0].clientX - touchX;
+  touchX = null;
+  if (Math.abs(dx) > 50) stepViewer(dx < 0 ? 1 : -1);
+});
 
 load();
 setInterval(load, 60_000);

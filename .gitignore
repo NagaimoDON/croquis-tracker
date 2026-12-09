@@ -7,3 +7,4 @@ site-test/node_modules/
 screenshots-local/
 worker/wrangler.toml
 _site/
+originals-local/
