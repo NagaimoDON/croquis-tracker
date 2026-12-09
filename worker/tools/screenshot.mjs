@@ -29,7 +29,7 @@ function fakeData() {
       const n = 1 + Math.floor(rnd() * 3);
       posts.push({
         id: String(id), day: d, status: "done", postedAt: Date.parse(d + "T12:00:00Z"),
-        images: Array.from({ length: n }, (_, k) => ({ src: `https://api.example/img/${id}-${k}`, w: 1200, h: 1600 })),
+        images: Array.from({ length: n }, (_, k) => ({ src: `https://api.example/img/${id}-${k}`, thumb: `https://api.example/thumb/${id}-${k}`, w: 1200, h: 1600 })),
       });
       id++;
     }
@@ -62,7 +62,9 @@ for (const c of cases) {
   await page.route("**/config.js", (r) => r.fulfill({ contentType: "text/javascript", body: fakeConfig }));
   await page.route("**/api/data", (r) =>
     c.fail ? r.abort("connectionrefused") : r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(fakeData()) }));
-  await page.route("**/img/*", (r) => r.fulfill({ status: 200, contentType: "image/svg+xml", body: svg(r.request().url().split("/").pop()) }));
+  const imgRequests = { img: 0, thumb: 0 };
+  await page.route("**/img/*", (r) => { imgRequests.img++; return r.fulfill({ status: 200, contentType: "image/svg+xml", body: svg(r.request().url().split("/").pop()) }); });
+  await page.route("**/thumb/*", (r) => { imgRequests.thumb++; return r.fulfill({ status: 200, contentType: "image/svg+xml", body: svg("t" + r.request().url().split("/").pop()) }); });
   await page.goto(page_url);
   await page.waitForFunction(() => document.getElementById("updated").textContent !== "読み込み中…");
   await page.waitForTimeout(300);
@@ -81,7 +83,30 @@ for (const c of cases) {
       banner: !document.getElementById("banner").hidden,
     };
   });
+  // ページ下部の一覧：最初は30枚だけ。読み込み時点では画面外のサムネイルは読まない（lazy）
+  info.history = await page.evaluate(() => ({
+    hidden: document.getElementById("history").hidden,
+    count: document.getElementById("historyCount").textContent,
+    shown: document.querySelectorAll("#historyGrid a").length,
+    moreShown: !document.getElementById("historyMore").hidden,
+  }));
+  info.history.thumbRequestsBeforeScroll = imgRequests.thumb;
   await page.screenshot({ path: `${outDir}${c.name}.png`, fullPage: true });
+  if (!c.fail) {
+    await page.locator("#historyMore").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    info.history.thumbRequestsAfterScroll = imgRequests.thumb;
+    await page.click("#historyMore");
+    info.history.shownAfterMore = await page.locator("#historyGrid a").count();
+    // 一覧の画像をクリックするとプレビューが開き、その画像の日付が出る
+    await page.locator("#historyGrid a").nth(22).click();
+    await page.waitForTimeout(150);
+    info.history.viewerCap = await page.evaluate(() => document.getElementById("viewer").open && document.getElementById("viewerCap").textContent);
+    await page.keyboard.press("Escape");
+    // 60秒ごとの再取得と同じ処理で一覧を作り直さないこと（同じデータなら DOM を保つ）
+    info.history.keptAfterReload = await page.evaluate(async () => { const first = document.querySelector("#historyGrid a"); await load(); return document.querySelector("#historyGrid a") === first && document.querySelectorAll("#historyGrid a").length; });
+    await page.evaluate(() => window.scrollTo(0, 0));
+  }
   // トップページに削除ページへのリンクや削除フォームがないこと
   info.deleteLinkOnTop = await page.evaluate(() => !!document.querySelector('a[href*="delete"], form'));
   // 画像をクリックするとページ内でプレビューが開き、矢印キーで切り替わり、Esc で閉じること

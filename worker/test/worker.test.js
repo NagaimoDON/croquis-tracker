@@ -370,11 +370,13 @@ describe("猶予後の確定処理", () => {
     const img = env.DB.raw.prepare("SELECT * FROM images").get();
     assert.deepEqual({ ...img }, { id: "50-0", message_id: "50", content_type: "image/webp", width: 1600, height: 1200 });
     assert.deepEqual([...env.IMAGES.map.get("50-0").value], [...webp]);
+    assert.ok(env.IMAGES.map.has("thumb:50-0"), "一覧用のサムネイルも保存する");
 
     // 縮小には EXIF を除いた画像を渡し、長辺 1600px の WebP にする
     const r = env.RESIZE.calls;
     assert.deepEqual([...r.inputs[0]], [...withoutExif]);
     assert.deepEqual(r.transforms[0], { width: 1600, height: 1200, fit: "scale-down" });
+    assert.deepEqual(r.transforms[1], { width: 400, height: 300, fit: "scale-down" });
     assert.equal(r.outputs[0].format, "image/webp");
     assert.ok(!mock.calls.some((c) => c.url.startsWith("https://media.discordapp.net/")), "メディアプロキシは使わない");
 
@@ -526,7 +528,7 @@ describe("HTTP API", () => {
     const done = d.posts.find((p) => p.id === "10");
     const pend = d.posts.find((p) => p.id === "20");
     assert.equal(done.images.length, 2);
-    assert.deepEqual(done.images[0], { src: "https://w.example/img/10-0", w: 100, h: 80 });
+    assert.deepEqual(done.images[0], { src: "https://w.example/img/10-0", thumb: "https://w.example/thumb/10-0", w: 100, h: 80 });
     assert.equal(pend.status, "pending");
     assert.deepEqual(pend.images, []);
   });
@@ -545,15 +547,31 @@ describe("HTTP API", () => {
     assert.equal((await handleFetch(req("/img/abc"), env)).status, 400);
   });
 
+  test("/thumb/:id はサムネイルを返し、なければ本体を返す", async () => {
+    const env = makeEnv();
+    await seed(env);
+    await env.IMAGES.put("thumb:10-0", new Uint8Array([9]), { metadata: { type: "image/webp" } });
+    const t = await handleFetch(req("/thumb/10-0"), env);
+    assert.equal(t.status, 200);
+    assert.deepEqual([...new Uint8Array(await t.arrayBuffer())], [9]);
+    const fb = await handleFetch(req("/thumb/10-1"), env);
+    assert.equal(fb.status, 200);
+    assert.ok((await fb.arrayBuffer()).byteLength > 0, "サムネイルがなければ本体");
+    assert.equal((await handleFetch(req("/thumb/99-0"), env)).status, 404);
+    assert.equal((await handleFetch(req("/thumb/abc"), env)).status, 400);
+  });
+
   test("/api/delete で D1 と KV の両方から消える", async () => {
     const env = makeEnv();
     await seed(env);
+    await env.IMAGES.put("thumb:10-0", new Uint8Array([9]));
     const res = await handleFetch(req("/api/delete", { method: "POST", body: JSON.stringify({ key: " AAAA-bbbb-cccc " }) }), env);
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), { deleted: "10", images: 2 });
     assert.equal(env.DB.raw.prepare("SELECT COUNT(*) n FROM posts WHERE message_id='10'").get().n, 0);
     assert.equal(env.DB.raw.prepare("SELECT COUNT(*) n FROM images WHERE message_id='10'").get().n, 0);
     assert.ok(!env.IMAGES.map.has("10-0") && !env.IMAGES.map.has("10-1"));
+    assert.ok(!env.IMAGES.map.has("thumb:10-0"), "サムネイルも消える");
     assert.ok(env.IMAGES.map.has("20-0"), "ほかの投稿は残る");
   });
 

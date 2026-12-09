@@ -79,6 +79,19 @@
   .gallery img { width: 100%; height: 100%; object-fit: contain; display: block; background: #fff; }
   .empty { color: var(--muted); font-size: .9rem; padding: 24px 0; }
 
+  /* これまでのクロッキー（ページ下部の一覧。小さいサムネイルを少しずつ読み込む） */
+  .history { margin-top: 48px; }
+  .history h2 { font-size: 1.1rem; margin: 0 0 12px; }
+  .history h2 small { font-size: .8rem; color: var(--muted); font-weight: normal; margin-left: 6px; }
+  .history-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+  .history-grid a { display: block; position: relative; aspect-ratio: 1; background: var(--card); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; cursor: zoom-in; }
+  .history-grid img { width: 100%; height: 100%; object-fit: cover; display: block; background: #fff; }
+  .history-grid span { position: absolute; left: 4px; bottom: 4px; font-size: .7rem; padding: 0 5px; border-radius: 4px; background: rgba(0, 0, 0, .55); color: #fff; }
+  .more { display: block; margin: 16px auto 0; padding: 8px 20px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--fg); font-size: .9rem; cursor: pointer; }
+  .more:hover { border-color: var(--muted); }
+  .more[hidden] { display: none; }
+  @media (max-width: 520px) { .history-grid { grid-template-columns: repeat(3, 1fr); gap: 6px; } }
+
   /* 画像のプレビュー（ページ内で拡大表示） */
   .gallery a { cursor: zoom-in; }
   .viewer { border: 0; padding: 0; margin: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; background: transparent; color: #fff; overflow: hidden; }
@@ -143,6 +156,12 @@
   <section>
     <div class="day-head"><h2 id="dayTitle"></h2><span class="badge" id="dayBadge"></span></div>
     <div class="gallery" id="gallery"></div>
+  </section>
+
+  <section class="history" id="history" hidden>
+    <h2>これまでのクロッキー<small id="historyCount"></small></h2>
+    <div class="history-grid" id="historyGrid"></div>
+    <button type="button" class="more" id="historyMore">もっと見る</button>
   </section>
 
 </main>
@@ -285,6 +304,56 @@ function render() {
   }
 }
 
+// ---------- これまでのクロッキー ----------
+const HISTORY_PAGE = 21; // 一度に出す枚数（「もっと見る」で追加。7列と3列で割り切れる数）
+let historyItems = [], historyShown = 0, historySig = "";
+function renderHistory() {
+  const items = [];
+  const doneDays = [...state.days.entries()].filter(([, e]) => e.status === "done" && e.images.length).sort((a, b) => (a[0] < b[0] ? 1 : -1));
+  for (const [day, e] of doneDays) for (const img of e.images) items.push({ ...img, day, title: fmtDay(day) });
+  const sig = items.map((i) => i.src).join(",");
+  if (sig === historySig) return; // 変化がなければ描き直さない（60秒ごとの再取得で画像を読み直さないため）
+  historySig = sig;
+  historyItems = items;
+  historyShown = Math.max(HISTORY_PAGE, Math.min(historyShown, items.length));
+  $("history").hidden = items.length === 0;
+  $("historyCount").textContent = `${items.length}枚`;
+  $("historyGrid").innerHTML = "";
+  appendHistory(0, Math.min(historyShown, items.length));
+}
+function appendHistory(from, to) {
+  const grid = $("historyGrid");
+  for (let i = from; i < to; i++) {
+    const it = historyItems[i];
+    const a = document.createElement("a");
+    a.href = it.src;
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.addEventListener("click", (ev) => {
+      if (ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+      ev.preventDefault();
+      openViewer(historyItems, i, it.title);
+    });
+    const el = document.createElement("img");
+    el.src = it.thumb || it.src;
+    el.loading = "lazy";
+    el.decoding = "async";
+    el.width = 400; el.height = 400;
+    el.alt = `${it.title}のクロッキー`;
+    const d = toDate(it.day);
+    const label = document.createElement("span");
+    label.textContent = `${d.getUTCFullYear() % 100}/${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+    a.append(el, label);
+    grid.appendChild(a);
+  }
+  $("historyMore").hidden = to >= historyItems.length;
+}
+$("historyMore").addEventListener("click", () => {
+  const from = $("historyGrid").children.length;
+  historyShown = Math.min(from + HISTORY_PAGE, historyItems.length);
+  appendHistory(from, historyShown);
+});
+
 async function load() {
   try {
     const res = await fetch(`${API}/api/data`, { cache: "no-store" });
@@ -298,6 +367,7 @@ async function load() {
       selected = state.days.get(state.today)?.images.length ? state.today : addDays(state.today, -1);
     }
     render();
+    renderHistory();
     if (firstLoad) $("heatScroll").scrollLeft = $("heatScroll").scrollWidth;
     $("updated").textContent = `更新: ${new Date().toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}`;
     $("updated").classList.remove("error");
@@ -315,8 +385,9 @@ let vList = [], vIndex = 0, vTitle = "";
 function showViewerImage() {
   const img = vList[vIndex];
   $("viewerImg").src = img.src;
-  $("viewerImg").alt = `${vTitle}のクロッキー（${vIndex + 1}枚目）`;
-  $("viewerCap").textContent = vList.length > 1 ? `${vTitle}　${vIndex + 1} / ${vList.length}` : vTitle;
+  const title = img.title || vTitle; // 一覧から開いたときは画像ごとに日付が違う
+  $("viewerImg").alt = `${title}のクロッキー`;
+  $("viewerCap").textContent = vList.length > 1 ? `${title}　${vIndex + 1} / ${vList.length}` : title;
   $("viewerPrev").hidden = $("viewerNext").hidden = vList.length < 2;
 }
 function openViewer(list, index, title) {

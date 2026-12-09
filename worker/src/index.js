@@ -6,6 +6,7 @@
 const DISCORD_API = "https://discord.com/api/v10";
 const USER_AGENT = "DiscordBot (https://github.com/croquis-tracker, 1.0)";
 const MAX_SIDE = 1600; // 保存時の長辺(px)
+const THUMB_SIDE = 400; // サムネイル（ページ下部の一覧用）の長辺(px)
 const KV_MAX_BYTES = 25 * 1024 * 1024; // KVの値の上限
 const KEY_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"; // 紛らわしい文字(i,l,o,0,1)を除外
 const MAX_PAGES = 5;
@@ -64,6 +65,7 @@ export async function handleFetch(request, env) {
     if (request.method === "OPTIONS") return withCors(new Response(null, { status: 204 }), env);
     if (request.method === "GET" && url.pathname === "/api/data") return withCors(await apiData(env, url), env);
     if (request.method === "GET" && url.pathname.startsWith("/img/")) return withCors(await serveImage(env, url), env);
+    if (request.method === "GET" && url.pathname.startsWith("/thumb/")) return withCors(await serveImage(env, url, true), env);
     if (request.method === "POST" && url.pathname === "/api/delete") return withCors(await apiDelete(env, request), env);
     return withCors(json({ error: "not_found" }, 404), env);
   } catch (e) {
@@ -224,8 +226,8 @@ export async function finalizePending(env) {
     const atts = imageAttachments(msg);
     if (atts.length === 0) { await discardMisfire(env, p); continue; } // 編集で画像が消された
 
-    // 画像の取得と縮小(2回/枚)と返信の書き換え(2回)に足りなければ次回へ
-    if (env.budget && env.budget.left < atts.length * 2 + 2) break;
+    // 画像の取得・縮小・サムネイル(3回/枚)と返信の書き換え(2回)に足りなければ次回へ
+    if (env.budget && env.budget.left < atts.length * 3 + 2) break;
 
     // まず全画像を取得する。1枚でも取得に失敗したら pending のまま次回再試行
     const fetched = [];
@@ -243,6 +245,7 @@ export async function finalizePending(env) {
       if (img === "too_large") continue;
       const id = `${p.message_id}-${i++}`;
       await env.IMAGES.put(id, img.body, { metadata: { type: img.type } });
+      if (img.thumb) await env.IMAGES.put(thumbKey(id), img.thumb, { metadata: { type: "image/webp" } });
       stmts.push(
         env.DB.prepare(
           "INSERT OR REPLACE INTO images (id, message_id, content_type, width, height) VALUES (?, ?, ?, ?, ?)"
@@ -317,30 +320,32 @@ export async function downloadImage(a, env = {}) {
   }
   if (type === "image/jpeg" || type === "image/jpg") body = stripExif(body);
 
-  const resized = await resizeImage(body, a, env);
-  if (resized) return resized;
+  const resized = await resizeImage(body, env, MAX_SIDE, 85);
+  // 一覧用のサムネイル。作れなければ一覧でも本体の画像を使う
+  const thumb = resized ? await resizeImage(body, env, THUMB_SIDE, 75) : null;
+  if (resized) return { ...resized, thumb: thumb?.body ?? null };
   if (body.byteLength > KV_MAX_BYTES) return "too_large";
-  return { body, type, w: a.width, h: a.height };
+  return { body, type, w: a.width, h: a.height, thumb: null };
 }
 
 const RESIZE_INPUT_MAX = 20 * 1024 * 1024; // Images バインディングの入力の上限
 const RESIZABLE = /^image\/(jpeg|jpg|png|webp)$/; // GIF（アニメーション）などはそのまま保存する
 
-// 縮小して WebP にする。バインディングがない・失敗した（無料枠の超過を含む）ときは null
-export async function resizeImage(body, a, env) {
+// 長辺 maxSide 以下の WebP にする。バインディングがない・失敗した（無料枠の超過を含む）ときは null
+export async function resizeImage(body, env, maxSide = MAX_SIDE, quality = 85) {
   if (!env.RESIZE) return null;
   if (body.byteLength > RESIZE_INPUT_MAX) return null;
   try {
     const src = () => new Blob([body]).stream();
     const info = await env.RESIZE.info(src()); // .info() は課金されない
     if (!RESIZABLE.test(info.format || "")) return null;
-    const s = Math.min(1, MAX_SIDE / Math.max(info.width, info.height));
+    const s = Math.min(1, maxSide / Math.max(info.width, info.height));
     const w = Math.max(1, Math.round(info.width * s));
     const h = Math.max(1, Math.round(info.height * s));
     spend(env);
     const result = await env.RESIZE.input(src())
       .transform({ width: w, height: h, fit: "scale-down" })
-      .output({ format: "image/webp", quality: 85 });
+      .output({ format: "image/webp", quality });
     const out = new Uint8Array(await result.response().arrayBuffer());
     if (!out.byteLength || out.byteLength > KV_MAX_BYTES) return null;
     return { body: out, type: "image/webp", w, h };
@@ -429,7 +434,7 @@ async function apiData(env, url) {
   const byMsg = new Map();
   for (const img of images) {
     if (!byMsg.has(img.message_id)) byMsg.set(img.message_id, []);
-    byMsg.get(img.message_id).push({ src: `${url.origin}/img/${img.id}`, w: img.width, h: img.height });
+    byMsg.get(img.message_id).push({ src: `${url.origin}/img/${img.id}`, thumb: `${url.origin}/thumb/${img.id}`, w: img.width, h: img.height });
   }
 
   return json(
@@ -449,10 +454,14 @@ async function apiData(env, url) {
   );
 }
 
-async function serveImage(env, url) {
-  const id = url.pathname.slice("/img/".length);
+export const thumbKey = (id) => `thumb:${id}`;
+
+// /img/:id は本体、/thumb/:id はサムネイル（なければ本体）を返す
+async function serveImage(env, url, thumb = false) {
+  const id = url.pathname.slice(thumb ? "/thumb/".length : "/img/".length);
   if (!/^\d+-\d+$/.test(id)) return json({ error: "bad_id" }, 400);
-  const { value, metadata } = await env.IMAGES.getWithMetadata(id, "arrayBuffer");
+  let { value, metadata } = thumb ? await env.IMAGES.getWithMetadata(thumbKey(id), "arrayBuffer") : { value: null };
+  if (!value) ({ value, metadata } = await env.IMAGES.getWithMetadata(id, "arrayBuffer"));
   if (!value) return json({ error: "not_found" }, 404);
   return new Response(value, {
     headers: {
@@ -473,7 +482,10 @@ async function apiDelete(env, request) {
   if (!post) return json({ error: "invalid_key" }, 404);
 
   const imgs = (await env.DB.prepare("SELECT id FROM images WHERE message_id = ?").bind(post.message_id).all()).results;
-  for (const img of imgs) await env.IMAGES.delete(img.id);
+  for (const img of imgs) {
+    await env.IMAGES.delete(img.id);
+    await env.IMAGES.delete(thumbKey(img.id));
+  }
   await env.DB.batch([
     env.DB.prepare("DELETE FROM images WHERE message_id = ?").bind(post.message_id),
     env.DB.prepare("DELETE FROM posts WHERE message_id = ?").bind(post.message_id),
